@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from loopcaptain.board import steer, trend
-from loopcaptain.board.app import STATUS_ORDER, board_hosts, create_app
+from loopcaptain.board.app import STATUS_ORDER, board_hosts, create_app, named_sessions_for
 from loopcaptain.board.discover import (
     Config,
     Repo,
@@ -1319,8 +1319,10 @@ def test_a_named_host_reaches_the_pages_and_its_forms(scan: Path, tmp_path: Path
         config=lambda: Config(repos=(scan,)),
         runner=Runner(tmp_path / "s"),
         allowed_hosts=board_hosts(8484, [named]),
+        named_sessions=named_sessions_for(8484, [named]),
     )
-    phone = let_in(TestClient(app, base_url=f"https://{named}", follow_redirects=False))
+    phone = TestClient(app, base_url=f"https://{named}", follow_redirects=False)
+    assert phone.get(app.state.named_sessions[named].entry_path).status_code == 303
 
     page = phone.get("/")
     sent = phone.post("/loop/some-repo/scan/stop", data={"token": str(app.state.token)})

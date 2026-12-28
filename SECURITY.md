@@ -75,11 +75,17 @@ reaches a loop:
    first made the loop's key; the date a line claims counts for nothing.
    A process with the user's full file access can read all of these too.
 6. **The network:** the board listens on `127.0.0.1` only and answers only
-   to its own host name and the names given with `--host-name` (for a
-   proxy on this machine such as `tailscale serve`, which lets every
-   device that reaches that name ask the board; never `tailscale funnel`,
-   which puts it on the internet). No page loads anything from another
-   origin. The board sends nothing off the machine.
+   to its own host name and the names given with `--host-name`, for a
+   proxy on this machine such as `tailscale serve`. Every device that
+   reaches such a name can ask the board, and one that enters (item 7)
+   can do all the board does: read the pages, answer, stop, and press
+   Start, which runs the loop's declared start command on the laptop.
+   Give `--host-name` only a name that a private network of your own
+   devices reaches. Never expose it publicly (`tailscale funnel`, a
+   public tunnel or a forwarded port): the entry key would then be all
+   that stands between the internet and a command on your machine. No
+   page loads anything from another origin. The board sends nothing
+   off the machine.
 7. **Who may use it:** every request, reading a page included, needs the
    session cookie that the address printed by `loopcaptain serve` sets;
    only the stylesheet, the script and the font are served without it.
@@ -88,7 +94,14 @@ reaches a loop:
    carries a per-process token. The printed address works once: it lets
    one browser in, which stays in while that board runs, and is refused
    after that, so a copy left in a history, a scrollback or a transcript
-   lets nobody in. Another browser needs a restart of `serve`.
+   lets nobody in. Another browser needs a restart of `serve`. A name
+   given with `--host-name` has a session of its own: `serve` prints a
+   second address with a key of its own, which lets one browser in
+   under that name; its cookie is marked `Secure`. The key and the
+   cookie of one host are refused on the other. The named host's
+   address travels from the terminal to the other device by hand;
+   whoever reads it first on the way and reaches the name gets in
+   instead.
 8. **What that does not cover:** a process that runs as you and can read
    your terminal, your browser's cookie store or the board's memory can
    get in, as it can read the watched repositories and the board's keys

@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -154,10 +154,13 @@ def create_app(
     *,
     allowed_hosts: frozenset[str],
     session: Session | None = None,
+    named_sessions: Mapping[str, Session] | None = None,
 ) -> FastAPI:
     """The board. `allowed_hosts` is required: a board that answers to any host name can be reached
     by a web page that points its own name at this machine. `session` holds the key of the address
-    that lets a browser in; without one the app makes its own and keeps it in `app.state.session`."""
+    that lets a browser in; without one the app makes its own and keeps it in `app.state.session`.
+    `named_sessions` gives a host name a session of its own (`app.state.named_sessions`): a request
+    that names such a host is let in by that session's key and cookie and by no other."""
     app = FastAPI(title="Loopcaptain", docs_url=None, redoc_url=None, openapi_url=None)
     templates = make_templates()
     steer = runner or Runner()
@@ -165,6 +168,13 @@ def create_app(
     app.state.token = token
     door = session or Session()
     app.state.session = door
+    doors = dict(named_sessions or {})
+    app.state.named_sessions = doors
+
+    def door_of(request: Request) -> Session:
+        """The session of the host a request names: a named host's own, else the board's."""
+        return doors.get(request.headers.get("host", ""), door)
+
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     add_error_pages(app, templates)
 
@@ -175,7 +185,7 @@ def create_app(
         host = request.headers.get("host", "")
         if host not in allowed_hosts:
             return PlainTextResponse("this board answers only on its own address", status_code=400)
-        if is_open(request.url.path) or door.admits(request.cookies):
+        if is_open(request.url.path) or door_of(request).admits(request.cookies):
             response = await call_next(request)
         else:
             response = locked(request)
@@ -184,19 +194,26 @@ def create_app(
     def locked(request: Request, spent: bool = False) -> Response:
         """What a browser without the cookie gets, whatever it asked for: where to find the address,
         or, for an address used already, how to get a new one."""
-        return templates.TemplateResponse(request, "locked.html", {"spent": spent}, status_code=401)
+        host = request.headers.get("host", "")
+        named = host if host in doors else ""
+        return templates.TemplateResponse(
+            request, "locked.html", {"spent": spent, "named": named}, status_code=401
+        )
 
     @app.get(ENTER_PATH, name="enter")
     def enter(request: Request, key: str = "", next: str = "/") -> Response:
-        if door.admits(request.cookies):
+        here = door_of(request)
+        if here.admits(request.cookies):
             return RedirectResponse(local_path(next), status_code=303)
-        if not door.opens(key):
+        if not here.opens(key):
             return locked(request)
-        cookie = door.issue()
+        cookie = here.issue()
         if cookie is None:
             return locked(request, spent=True)
         response = RedirectResponse(local_path(next), status_code=303)
-        response.set_cookie(door.cookie_name, cookie, httponly=True, samesite="strict", path="/")
+        response.set_cookie(
+            here.cookie_name, cookie, httponly=True, samesite="strict", path="/", secure=here.secure
+        )
         return response
 
     def problems_of(repo: Repo, loop_id: str) -> list[str]:
@@ -764,15 +781,30 @@ def entry_address(port: int, session: Session) -> str:
     return f"http://{HOST}:{port}{session.entry_path}"
 
 
+def named_sessions_for(port: int, names: list[str] | tuple[str, ...] = ()) -> dict[str, Session]:
+    """A session of its own for each host name the person adds, by the name as a request gives it.
+
+    Each has its own key and issues its own cookie once, so the browser on the laptop and the one
+    that reaches the board by a name are let in independently, and neither's key or cookie counts
+    for the other. The cookie is marked `Secure`: the proxy is taken to serve HTTPS.
+    """
+    own = board_hosts(port)
+    return {
+        name: Session(cookie_name=f"{COOKIE_NAME}-{port}", secure=True)
+        for name in sorted(board_hosts(port, names) - own)
+    }
+
+
 def named_entry_address(name: str, session: Session) -> str:
-    """The same entry under a host name a proxy on this machine forwards: the address for the
-    browser that reaches the board by that name. The proxy is taken to serve HTTPS."""
+    """The entry under a host name a proxy on this machine forwards, with that name's own key: the
+    address for the browser that reaches the board by that name. The proxy is taken to serve HTTPS."""
     return f"https://{name.strip().lower()}{session.entry_path}"
 
 
-def serve(port: int, session: Session, host_names: list[str] | tuple[str, ...] = ()) -> None:
+def serve(port: int, session: Session, named_sessions: Mapping[str, Session] | None = None) -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    hosts = board_hosts(port, host_names)
-    uvicorn.run(create_app(allowed_hosts=hosts, session=session), host=HOST, port=port, log_level="warning")
+    named = dict(named_sessions or {})
+    app = create_app(allowed_hosts=board_hosts(port, list(named)), session=session, named_sessions=named)
+    uvicorn.run(app, host=HOST, port=port, log_level="warning")

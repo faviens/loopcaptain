@@ -24,7 +24,11 @@
 <h1>Open the board from its own address</h1>
 <p class="lead">This browser has not been let in by the board that runs now.</p>
 <ol class="steps">
+{% if named %}
+  <li>Find the terminal where <code>loopcaptain serve</code> runs. Below its first line, the line that names <code>{{ named }}</code> holds an address that ends in a long key.</li>
+{% else %}
   <li>Find the terminal where <code>loopcaptain serve</code> (or <code>make serve</code>) runs. Its first line is an address that ends in a long key.</li>
+{% endif %}
   <li>Open that address in this browser. It lets this browser in and leads on to the board. It works once.</li>
 </ol>
 <p class="note">Every start of the board makes a new key, so an address from an earlier start no longer works, and a page left open across a restart ends up here. If this browser was let in already and a link from another program brought you here, enter the board's address in the address bar yourself.</p>
