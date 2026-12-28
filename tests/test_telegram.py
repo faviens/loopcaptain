@@ -579,6 +579,7 @@ class Clock:
         self.ahead = timedelta(0)
         monkeypatch.setattr("loopcaptain.board.discover.now", self.now)
         monkeypatch.setattr("loopcaptain.board.overview.now", self.now)
+        monkeypatch.setattr("loopcaptain.notify.bridge.now", self.now)
 
     def now(self) -> datetime:
         return datetime.now(UTC) + self.ahead
@@ -967,3 +968,76 @@ def test_the_first_run_tells_the_questions_open_right_now(
 
     assert bridge_for(scan, tmp_path, fake).notify() == 1
     assert fake.sent[0]["text"].splitlines()[0] == "Market scan needs your answer"
+
+
+# ---- a question with a deadline ----
+
+
+def ask_with_a_deadline(clock: Clock, scan: Path) -> datetime:
+    """A blocking question the loop waits ten minutes for, then goes on with "Per seat"."""
+    asked = clock.now()
+    fields = {"round": 2, "id": "price", "text": "Per seat or per site?", "options": OPTIONS}
+    clock.write(scan, "question", {**fields, "blocks": True, "timeout_s": 600, "default": "seat"})
+    return asked + timedelta(seconds=600)
+
+
+def test_the_message_shows_the_deadline_and_the_default(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    due = ask_with_a_deadline(clock, scan)
+    bridge_for(scan, tmp_path, fake).notify()
+
+    assert (
+        f"Without an answer by {due:%Y-%m-%d %H:%M} UTC the loop goes on with: Per seat"
+        in fake.sent[0]["text"]
+    )
+
+
+def test_minimal_text_shows_the_deadline_without_the_default(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    due = ask_with_a_deadline(clock, scan)
+    bridge_for(scan, tmp_path, fake, text="minimal").notify()
+
+    assert f"Without an answer by {due:%Y-%m-%d %H:%M} UTC the loop goes on." in fake.sent[0]["text"]
+    assert "Per seat" not in fake.sent[0]["text"]
+
+
+def test_a_question_that_ran_out_to_its_default_is_said_once(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    due = ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(9)
+    bridge.notify()
+    assert len(fake.sent) == 1
+
+    clock.pass_(2)
+    bridge.notify()
+    bridge.notify()
+    again = bridge_for(scan, tmp_path, fake)  # after a restart too
+    again.notify()
+
+    assert [message["text"] for message in fake.sent[1:]] == [
+        f"Market scan: no answer came by {due:%Y-%m-%d %H:%M} UTC. The loop goes on with: Per seat\n"
+        "some-repo · round 2\n\nhttps://box.example.ts.net/loop/some-repo/scan"
+    ]
+    assert "reply_markup" not in fake.sent[1]
+
+
+def test_a_question_answered_before_its_deadline_is_not_said_to_have_run_out(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    fake.press(ME, buttons_of(fake.sent[0])[1])
+    bridge.poll()
+    sent = len(fake.sent)
+
+    clock.pass_(11)
+    bridge.notify()
+
+    assert len(fake.sent) == sent
+    assert not bridge.memory.deadlines

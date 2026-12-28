@@ -15,6 +15,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -23,9 +24,10 @@ from loopcaptain.board.answer import send_reply, send_stop
 from loopcaptain.board.discover import Config, LoopView, find_loop, load_loop
 from loopcaptain.board.overview import board_views, is_old
 from loopcaptain.board.steer import Runner, write_private
-from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop, to_send
+from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop, question_mark, to_send
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import MAX_CALLBACK_BYTES, Bot, Json, TelegramError
+from loopcaptain.protocol.models import now
 from loopcaptain.protocol.state import OpenQuestion
 from loopcaptain.protocol.store import StoreError
 
@@ -59,6 +61,9 @@ class Memory:
     #: alert key -> the message not delivered yet: {"rows": its buttons, made once, "tries": how
     #: often Telegram refused it}
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: alert key of a told question the loop waits for only so long -> {"repo", "loop", "title",
+    #: "round", "due", "default"}: when "due" passes unanswered, that is said once
+    deadlines: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def recent[Kept](items: dict[str, Kept]) -> dict[str, Kept]:
@@ -97,6 +102,7 @@ def memory_of(data: dict[str, Any]) -> Memory:
         buttons=dict(data.get("buttons", {})),
         asked=dict(data.get("asked", {})),
         drafts={str(key): dict(draft) for key, draft in dict(data.get("drafts", {})).items()},
+        deadlines={str(key): dict(due) for key, due in dict(data.get("deadlines", {})).items()},
     )
 
 
@@ -108,6 +114,7 @@ def write_memory(path: Path, memory: Memory) -> None:
         "buttons": recent(memory.buttons),
         "asked": recent(memory.asked),
         "drafts": recent(memory.drafts),
+        "deadlines": recent(memory.deadlines),
     }
     # A crash mid-write must not lose what was sent and read: write aside, then swap in.
     aside = path.with_suffix(".json.tmp")
@@ -121,10 +128,30 @@ def asking_of(question: OpenQuestion) -> dict[str, str]:
     return {"question": question.id or "", "asked": question.asked.isoformat()}
 
 
-def loop_link(settings: TelegramSettings, alert: Alert) -> str:
+def loop_link(settings: TelegramSettings, repo_key: str, loop_id: str) -> str:
     if not settings.board_url:
         return ""
-    return f"{settings.board_url}/loop/{quote(alert.repo.key)}/{quote(alert.loop_id)}"
+    return f"{settings.board_url}/loop/{quote(repo_key)}/{quote(loop_id)}"
+
+
+def moment(when: datetime) -> str:
+    """A time for a message: in UTC and saying so, as the phone may be in another zone than the laptop."""
+    return f"{when:%Y-%m-%d %H:%M} UTC"
+
+
+def short(text: str) -> str:
+    return text if len(text) <= MAX_QUESTION else text[:MAX_QUESTION] + "…"
+
+
+def deadline_line(settings: TelegramSettings, question: OpenQuestion) -> str:
+    """What happens without an answer, for a question the loop waits for only so long; "" otherwise.
+    The default is the loop's text, so it goes only with `text: full`."""
+    due = question.gives_up
+    if due is None:
+        return ""
+    default = question.default_text if settings.text == "full" else ""
+    goes_on = f"the loop goes on with: {short(default)}" if default else "the loop goes on."
+    return f"Without an answer by {moment(due)} {goes_on}"
 
 
 def message_text(settings: TelegramSettings, alert: Alert) -> str:
@@ -134,14 +161,14 @@ def message_text(settings: TelegramSettings, alert: Alert) -> str:
     lines = [alert.headline, alert.repo.key + (f" · round {round_}" if round_ else "")]
     if settings.text == "full":
         if alert.question:
-            text = alert.question.text
-            lines += ["", text if len(text) <= MAX_QUESTION else text[:MAX_QUESTION] + "…"]
+            lines += ["", short(alert.question.text)]
             if not alert.question.options:
                 lines.append("Reply to this message to answer.")
         elif alert.state.last_line and alert.status in ("stalled", "failed"):
-            last_line = alert.state.last_line
-            lines += ["", last_line if len(last_line) <= MAX_QUESTION else last_line[:MAX_QUESTION] + "…"]
-    link = loop_link(settings, alert)
+            lines += ["", short(alert.state.last_line)]
+    if alert.question and deadline_line(settings, alert.question):
+        lines += ["", deadline_line(settings, alert.question)]
+    link = loop_link(settings, alert.repo.key, alert.loop_id)
     return "\n".join([*lines, *(["", link] if link else [])])
 
 
@@ -211,6 +238,7 @@ class Bridge:
         settled = tuple(alert.key for alert in alerts if alert.key not in news)
         drafts = {key: draft for key, draft in self.memory.drafts.items() if key in news}
         self.save(replace(self.memory, started=True, sent=(*past, *settled), drafts=drafts))
+        self.tell_what_ran_out()
         told = 0
         for alert in fresh:
             try:
@@ -221,8 +249,71 @@ class Bridge:
                 self.save(self.refused(self.memory, alert, problem))
                 continue  # this message is wrong; the next one need not be
             told += 1
+            memory = self.with_deadline(memory, alert)
             self.save(replace(self.forget_draft(memory, alert.key), sent=(*memory.sent, alert.key)))
         return told
+
+    @staticmethod
+    def with_deadline(memory: Memory, alert: Alert) -> Memory:
+        """Remember when a told question runs out, so that can be said when it does."""
+        due = alert.question.gives_up if alert.question else None
+        if alert.question is None or due is None:
+            return memory
+        kept = {
+            "repo": alert.repo.key,
+            "loop": alert.loop_id,
+            "title": alert.title,
+            "round": str(alert.question.round or ""),
+            "due": due.isoformat(),
+            "default": alert.question.default_text,
+        }
+        return replace(memory, deadlines={**memory.deadlines, alert.key: kept})
+
+    def ran_out(self, key: str, kept: dict[str, str], due: datetime) -> bool:
+        """Whether the question was still open when its time ran out: read as of that moment, an
+        answered or closed one is gone, and one nobody answered is still there."""
+        found = find_loop(self.config(), kept.get("repo", ""), kept.get("loop", ""))
+        state = load_loop(found[0], kept.get("loop", ""), at=due).state if found else None
+        if found is None or state is None:
+            return False
+        where = f"{found[0].key}/{kept.get('loop', '')}:question:"
+        return any(where + question_mark(question) == key for question in state.questions)
+
+    def tell_what_ran_out(self) -> None:
+        """Say once, for each told question whose time has passed without an answer, that the loop
+        went on. A question answered or closed in time is only forgotten."""
+        for key, kept in list(self.memory.deadlines.items()):
+            try:
+                due = datetime.fromisoformat(kept.get("due", ""))
+            except ValueError:
+                due = None
+            if due is not None and due > now():
+                continue
+            if due is not None and self.ran_out(key, kept, due):
+                default = short(kept.get("default", "")) if self.settings.text == "full" else ""
+                went = f"The loop goes on with: {default}" if default else "The loop goes on without it."
+                round_ = f" · round {kept['round']}" if kept.get("round") else ""
+                link = loop_link(self.settings, kept.get("repo", ""), kept.get("loop", ""))
+                lines = [f"{kept.get('title', '')}: no answer came by {moment(due)}. {went}"]
+                lines += [kept.get("repo", "") + round_, *(["", link] if link else [])]
+                self.tell_every_chat("\n".join(lines))
+            deadlines = {name: other for name, other in self.memory.deadlines.items() if name != key}
+            self.save(replace(self.memory, deadlines=deadlines))
+
+    def tell_every_chat(self, text: str) -> None:
+        """A plain message to every chat. While Telegram takes nothing (no network, too many
+        requests) the error propagates and it is said later; any other failure is logged."""
+        delivered = 0
+        later: TelegramError | None = None
+        for chat in sorted(self.settings.chats):
+            try:
+                self.bot.send(chat, text)
+                delivered += 1
+            except TelegramError as problem:
+                log.warning("one chat did not get it: %s", problem)
+                later = problem if not (problem.for_good or problem.rejected) else later
+        if later is not None and delivered == 0:
+            raise later
 
     @staticmethod
     def forget_draft(memory: Memory, key: str, buttons_too: bool = False) -> Memory:
