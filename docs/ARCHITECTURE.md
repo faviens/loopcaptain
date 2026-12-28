@@ -887,22 +887,46 @@ whose key was made without a list (by the first version that made loop keys). A 
 until its helper is pasted again; `sig` goes with protocol 2. A process with the user's full
 file access reads the secret, as it read the one key.
 
-## 37. The phone reaches the board through a private network and a chat bridge
+## 37. The phone reaches the board through a private proxy, not a port of its own
 
-**Decision.** Two pieces, both kept: the board itself on the phone, served into the person's
-own tailnet by `tailscale serve` (`loopcaptain serve --host-name` names the host the board
-then answers to), and a Telegram bridge (`loopcaptain telegram`): long polling, buttons for
-the answers a question offers, every reply written to the inbox as a signed line. Neither is in
-a release yet; the real-device checks become rows in `.agent/DEFERRED_VERIFICATION.md` when
-the code lands.
+**Decision.** `loopcaptain serve --host-name <name>` adds plain host
+names to the ones the board answers to (`board_hosts` in
+`src/loopcaptain/board/app.py`). The board still binds `127.0.0.1`; a
+proxy on the same machine, such as `tailscale serve`, carries the
+phone's request to it. Pages, forms and the token work unchanged. Each
+added name has a session of its own (`named_sessions_for`): `serve`
+prints a second entry address with that name's key, the address works
+once as the laptop's does (section 31), and its cookie is marked
+`Secure`, since the proxy serves HTTPS. So the laptop and the phone
+each enter once, and the key or cookie of one host is refused on the
+other. The person carries the printed address to the phone; the board
+sends it nowhere. A device let in can do all the board does, Start
+included.
 
-**Why.** A person running loops wants to see where they stand and steer them when away from
-the laptop. The board answers only on 127.0.0.1 and asks for its session cookie, so the phone
-needs a private route to the board, or a channel that carries the steering for it.
+**Why.** A person running loops wants to see where they stand and
+steer them when away from the laptop; it is the most asked-for use
+away from the desk. The pages already fit a 390-pixel screen. A
+private network gives HTTPS and reaches only the person's devices,
+and the session cookie holds there as it does on the laptop. One key
+for both hosts let in whichever device came first and locked out the
+other until a restart.
 
-**Rejected.** A native phone app, email, SMS and Signal. A public tunnel: it would put the
-board, and the command it may start, on the internet. A push service such as ntfy stays a
-possible later channel.
+**Rejected.** Binding `0.0.0.0`: the local network, a café's included,
+could steer. A public tunnel (`tailscale funnel` among them): the
+steering pages, and the command Start runs, on the internet, which
+then need a real login. A native app: a second codebase that excludes
+one of the two phone platforms and still needs a way to the laptop.
+Accepting any host: a web page that points its own name at this
+machine could then reach the board. One session for every host: a
+cookie belongs to the host name the browser used, so the second
+device could never enter. Email, SMS and Signal as the way to steer.
+A channel that carries questions and answers to the phone instead of
+the pages (a chat bridge, a push service such as ntfy) is a separate
+piece, not part of the board's pages.
+
+**What it costs.** The entry address has to reach the phone by hand at
+every start of `serve`. Not seen on a real phone and tailnet yet
+(`.agent/DEFERRED_VERIFICATION.md`).
 
 ## 38. The viewer opens the files a loop names, and no other
 
@@ -1011,28 +1035,3 @@ Hiding by age alone: a loop that waits for an answer for three weeks still waits
 
 **What it costs.** A hidden loop that asks a question is not seen until someone opens the hidden
 chip. A repository moved to another folder loses its hidden entries, as it loses its keys.
-
-## 43. The phone reaches the board through a private proxy, not a port of its own
-
-**Decision.** `loopcaptain serve --host-name <name>` adds plain host
-names to the ones the board answers to (`board_hosts` in
-`src/loopcaptain/board/app.py`). The board still binds `127.0.0.1`; a
-proxy on the same machine, such as `tailscale serve`, carries the
-phone's request to it. Pages, forms and the token work unchanged, and
-so does the session of section 28: `serve` prints the entry a second
-time under each added name (`named_entry_address`), since a cookie
-belongs to the host name the browser used. The address still works once
-(section 31), so one start of the board lets in the phone or the
-laptop, not both.
-
-**Why.** Checking and steering a loop from a phone is the most asked-for
-use away from the desk. The pages already fit a 390-pixel screen. A
-private network gives HTTPS and reaches only the person's devices,
-and the session cookie holds there as it does on the laptop.
-
-**Rejected.** Binding `0.0.0.0`: the local network, a café's included,
-could steer. A public tunnel: the steering pages on the internet, which
-then need a real login. A native app: a second codebase that excludes
-one of the two phone platforms and still needs a way to the laptop.
-Accepting any host: a web page that points its own name at this
-machine could then reach the board.
