@@ -105,9 +105,9 @@ class Memory:
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: alert key -> the message not delivered yet: {"rows": its buttons, "made": the settings they
-    #: were made under, "tries": how often Telegram refused it, "since": when every chat was
-    #: first found gone}
+    #: alert key -> the message not delivered yet: {"rows": its buttons, "made": the setting and
+    #: the round they were made under, "tries": how often Telegram refused it, "since": when
+    #: every chat was first found gone}
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: alert key of a told question the loop waits for only so long -> {"repo", "loop", "title",
     #: "round", "due", "default"}: when "due" passes unanswered, that is said once
@@ -465,13 +465,14 @@ class Bridge:
     def deliver(self, memory: Memory, alert: Alert) -> Memory:
         """Send one alert to every chat. When no chat took it, the error propagates and the alert
         is tried again, with the buttons made for it the first time: a retry mints none, unless
-        what they were made under (`made`) has changed since; then they are forgotten and made
-        anew. Once one chat has it, a chat that failed is logged and skipped, so no chat gets it
-        twice."""
+        what they were made under (`made`: the text setting, the loop's round) has changed
+        since; then they are forgotten and made anew. Once one chat has it, a chat that failed is
+        logged and skipped, so no chat gets it twice."""
         draft = memory.drafts.get(alert.key)
-        made = {"text": self.settings.text}
+        made = {"text": self.settings.text, **standing(alert.state)}
         if draft is None or draft.get("made") != made:
-            # Nobody has the earlier buttons: with `text: minimal` now, no choice may stay one.
+            # Nobody has the earlier buttons: with `text: minimal` now, no choice may stay one,
+            # and "after this round" means the round the message arrives in.
             counted = {name: value for name, value in (draft or {}).items() if name in ("tries", "since")}
             memory, rows = self.buttons_for(self.forget_draft(memory, alert.key, buttons_too=True), alert)
             kept = {"tries": 0, **counted, "rows": rows, "made": made}

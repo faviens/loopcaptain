@@ -1163,6 +1163,27 @@ def test_a_message_tried_again_after_the_text_setting_changed_follows_the_new_se
     assert sorted(bridge.memory.buttons) == sorted(buttons_of(message))
 
 
+def test_a_stop_button_of_a_message_that_arrives_a_round_late_stops_the_round_it_arrives_in(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)  # asked in passing, in round 2
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.bot = Bot(Refusing(fake, "Market scan", BUSY))
+    with pytest.raises(TelegramError):
+        bridge.notify()
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "continue", "summary": "On."}, scan)
+    helper.emit("scan", "round_started", {"round": 3}, scan)
+    bridge.bot = Bot(fake)
+
+    assert bridge.notify() == 1
+    fake.press(ME, buttons_of(fake.sent[0])[-1])
+    bridge.poll()
+
+    assert fake.toasts[0].startswith("Stop sent.")
+    assert [entry.kind for entry in store.read_inbox(scan, "scan")[0]] == ["stop"]
+    assert sorted(bridge.memory.buttons) == sorted(buttons_of(fake.sent[0]))
+
+
 def test_with_no_chat_on_the_list_nothing_counts_as_told(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
