@@ -1045,7 +1045,10 @@ is no alarm), sends one message per new piece of news (each open
 question, a round that failed, went silent or waits, capped, done,
 stopped) to the chats in `telegram.chats`, and long-polls Telegram for
 button presses and replies. News is keyed by what it is about (the
-asking of a question; the round and, for an end, its time), sent once
+asking of a question; the round and, for an end, its time) and by where
+the repository is, not by its key on the board, which changes when a
+second folder of the same name is watched; buttons find their loop the
+same way. News is sent once
 and remembered after the status has passed; the first run tells only
 the questions open then. A message Telegram refuses as wrong is tried
 three times with the buttons made for it once, then given up and

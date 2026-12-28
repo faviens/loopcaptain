@@ -842,6 +842,85 @@ def test_a_loop_that_went_silent_weeks_ago_is_not_told_about(
     assert bridge.notify() == 0
 
 
+# ---- news and buttons name a repository by where it is ----
+
+
+def test_watching_a_second_folder_of_the_same_name_repeats_nothing_and_keeps_the_buttons(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    watched = [scan]
+    settings = TelegramSettings(chats=frozenset({ME}), text="full")
+    bridge = Bridge(Bot(fake), settings, lambda: Config(repos=tuple(watched)), tmp_path / "state")
+    assert bridge.notify() == 1
+    seat = buttons_of(fake.sent[0])[0]
+    twin = tmp_path / "elsewhere" / "some-repo"
+    twin.mkdir(parents=True)
+    helper.register("scan", {"title": "Twin scan", "steps": [{"id": "plan", "kind": "plan"}]}, twin)
+    helper.emit("scan", "round_started", {"round": 1}, twin)
+
+    watched.append(twin)  # both are now shown under a longer key, the folder above in front
+
+    assert bridge.notify() == 0
+    fake.press(ME, seat)
+    bridge.poll()
+    assert [entry.text for entry in store.read_inbox(scan, "scan")[0]] == ["Per seat"]
+    assert store.read_inbox(twin, "scan") == ([], [])
+
+
+def remembered_as_before(tmp_path: Path, asked: datetime, deadlines: dict[str, Any]) -> str:
+    """The bridge's memory as it was written while news and buttons named a repository by its
+    key on the board; returns that key of the one question told."""
+    told = f"some-repo/scan:question:price@{asked.isoformat()}"
+    where = {"repo": "some-repo", "loop": "scan"}
+    reply = {**where, "question": "price", "asked": asked.isoformat(), "do": "reply", "choice": "seat"}
+    memory = {
+        "offset": 0,
+        "sent": [told],
+        "started": True,
+        "buttons": {"aaaaaaaaaaaa": reply, "bbbbbbbbbbbb": {**where, "do": "stop", "news": told}},
+        "deadlines": {name: {**where, **kept} for name, kept in deadlines.items()},
+    }
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "telegram.json").write_text(json.dumps(memory), encoding="utf-8")
+    return told
+
+
+def test_what_was_remembered_under_the_board_key_repeats_nothing_and_its_buttons_work(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    asked = store.read_events(scan, "scan")[0][-1].ts
+    remembered_as_before(tmp_path, asked, {})
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert bridge.notify() == 0
+    fake.press(ME, "bbbbbbbbbbbb")
+    fake.press(ME, "aaaaaaaaaaaa")
+    bridge.poll()
+
+    assert [entry.kind for entry in store.read_inbox(scan, "scan")[0]] == ["stop", "reply"]
+
+
+def test_a_deadline_remembered_under_the_board_key_is_still_said_when_it_runs_out(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    ask_with_a_deadline(clock, scan)
+    asked = store.read_events(scan, "scan")[0][-1].ts
+    due = asked + timedelta(seconds=600)
+    told = f"some-repo/scan:question:price@{asked.isoformat()}"
+    kept = {"title": "Market scan", "round": "2", "due": due.isoformat(), "default": "Per seat"}
+    assert remembered_as_before(tmp_path, asked, {told: kept}) == told
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    clock.pass_(11)
+    assert bridge.notify() == 0  # the question was told before; it is not told again
+
+    assert [message["text"].splitlines()[0] for message in fake.sent] == [
+        f"Market scan: no answer came by {due:%Y-%m-%d %H:%M} UTC. The loop goes on with: Per seat"
+    ]
+
+
 # ---- a message the service will not take ----
 
 

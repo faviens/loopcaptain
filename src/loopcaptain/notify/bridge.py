@@ -21,10 +21,19 @@ from typing import Any
 from urllib.parse import quote
 
 from loopcaptain.board.answer import send_reply, send_stop
-from loopcaptain.board.discover import Config, LoopView, find_loop, load_loop
+from loopcaptain.board.discover import Config, LoopView, Repo, find_loop, find_repos, load_loop
 from loopcaptain.board.overview import board_views, is_old
 from loopcaptain.board.steer import Runner, write_private
-from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop, question_mark, to_send
+from loopcaptain.notify.alerts import (
+    SETTLED,
+    Alert,
+    alerts_of,
+    alerts_of_loop,
+    home_of,
+    marks_of,
+    question_mark,
+    to_send,
+)
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import (
     MAX_CALLBACK_BYTES,
@@ -35,7 +44,7 @@ from loopcaptain.notify.telegram import (
     clipped,
     units,
 )
-from loopcaptain.protocol.models import now
+from loopcaptain.protocol.models import Manifest, now
 from loopcaptain.protocol.state import LoopState, OpenQuestion
 from loopcaptain.protocol.store import StoreError
 
@@ -83,7 +92,8 @@ class Memory:
     offset: int = 0
     sent: tuple[str, ...] = ()
     started: bool = False
-    #: button id -> what it does: {"do": "reply"|"stop", "repo", "loop", "question", "asked", "choice"},
+    #: button id -> what it does: {"do": "reply"|"stop", "repo", "home", "loop", "question", "asked",
+    #: "choice"}; "home" is where the repository is, by which it is found, "repo" its key on the board,
     #: and for a stop the "news" it was shown with, the "round" and when that round "ended"
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
@@ -150,6 +160,12 @@ def write_memory(path: Path, memory: Memory) -> None:
     aside = path.with_suffix(".json.tmp")
     write_private(aside, json.dumps(data, indent=1))
     os.replace(aside, path)
+
+
+def place_of(alert: Alert) -> dict[str, str]:
+    """Which loop a button, a shown question or a deadline is about. "home" finds the repository
+    again by where it is; "repo" is its key on the board then, for a line of text or a link."""
+    return {"repo": alert.repo.key, "home": home_of(alert.repo), "loop": alert.loop_id}
 
 
 def asking_of(question: OpenQuestion) -> dict[str, str]:
@@ -272,7 +288,7 @@ class Bridge:
         }
 
     def buttons_for(self, memory: Memory, alert: Alert) -> tuple[Memory, list[list[Json]]]:
-        where = {"repo": alert.repo.key, "loop": alert.loop_id}
+        where = place_of(alert)
         rows: list[list[Json]] = []
         question = alert.question
         if self.settings.text == "full" and question:
@@ -331,8 +347,7 @@ class Bridge:
         if alert.question is None or due is None:
             return memory
         kept = {
-            "repo": alert.repo.key,
-            "loop": alert.loop_id,
+            **place_of(alert),
             "title": alert.title,
             "round": str(alert.question.round or ""),
             "due": due.isoformat(),
@@ -344,12 +359,16 @@ class Bridge:
         """Whether the question was still open when its time ran out: read as of that moment, an
         answered or closed one is gone, and one nobody answered is still there, whatever the
         loop or the person wrote after."""
-        found = find_loop(self.config(), kept.get("repo", ""), kept.get("loop", ""))
+        found = self.locate(kept)
         state = load_loop(found[0], kept.get("loop", ""), at=due).state if found else None
         if found is None or state is None:
             return False
-        where = f"{found[0].key}/{kept.get('loop', '')}:question:"
-        return any(where + question_mark(question) == key for question in state.questions)
+        marks = marks_of(found[0], kept.get("loop", ""))
+        return any(
+            f"{mark}:question:{question_mark(question)}" == key
+            for question in state.questions
+            for mark in marks
+        )
 
     def tell_what_ran_out(self) -> None:
         """Say once, for each told question whose time has passed without an answer, that the loop
@@ -398,7 +417,8 @@ class Bridge:
         tries = int(draft.get("tries", 0)) + 1
         if tries < MAX_TRIES:
             return replace(memory, drafts={**memory.drafts, alert.key: {**draft, "tries": tries}})
-        log.warning("gave up on telling about %s after %d tries: %s", alert.key, tries, problem)
+        about = f"{alert.repo.key}/{alert.loop_id} ({alert.status})"
+        log.warning("gave up on telling about %s after %d tries: %s", about, tries, problem)
         memory = self.forget_draft(memory, alert.key, buttons_too=True)
         return replace(memory, sent=(*memory.sent, alert.key))
 
@@ -427,7 +447,7 @@ class Bridge:
             delivered += 1
             if alert.question and self.settings.text == "full":
                 # With or without an id: a question that names none is known by when it was asked.
-                shown = {"repo": alert.repo.key, "loop": alert.loop_id, **asking_of(alert.question)}
+                shown = {**place_of(alert), **asking_of(alert.question)}
                 memory = replace(memory, asked={**memory.asked, f"{chat}:{message_id}": shown})
         if failed is not None and delivered == 0:
             raise failed
@@ -437,19 +457,31 @@ class Bridge:
         """Every loop as the board's pages show it (`board_views`), so a chat and a page agree."""
         return board_views(self.config(), self.runner)
 
-    def find(self, repo_key: str, loop_id: str) -> LoopView | None:
-        found = find_loop(self.config(), repo_key, loop_id)
+    def locate(self, kept: dict[str, str]) -> tuple[Repo, Manifest] | None:
+        """The loop something remembered names: by where its repository is, since its key on the
+        board changes when a second folder of the same name is watched; by that key for what was
+        remembered before the place was kept."""
+        config = self.config()
+        home, loop_id = kept.get("home"), kept.get("loop", "")
+        if home is None:
+            return find_loop(config, kept.get("repo", ""), loop_id)
+        key = next((repo.key for repo in find_repos(config) if home_of(repo) == home), None)
+        return find_loop(config, key, loop_id) if key is not None else None
+
+    def find(self, kept: dict[str, str]) -> LoopView | None:
+        found = self.locate(kept)
         if not found:
             return None
+        loop_id = kept.get("loop", "")
         process = self.runner.process(found[0], loop_id)
         return load_loop(found[0], loop_id, process_alive=bool(process and process.alive))
 
     def act(self, action: dict[str, str], text: str = "") -> str:
-        view = self.find(action.get("repo", ""), action.get("loop", ""))
+        view = self.find(action)
         if view is None:
             return "That loop is no longer on the board."
         news = action.get("news")
-        if news is not None and news not in {alert.key for alert in alerts_of_loop(view)}:
+        if news is not None and not any(news in alert.keys for alert in alerts_of_loop(view)):
             return MOVED_ON
         if action.get("do") == "stop" and view.state and self.moved_on(view.state, action):
             return MOVED_ON

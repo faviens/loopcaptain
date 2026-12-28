@@ -4,14 +4,17 @@ An alert has a key that changes only when there is something new to say: a new a
 question, a new round that failed or went silent. A question's key names the asking alone, not
 the round or the status, so a status that changes or stays around it is no news. A channel sends
 each key once.
+
+The key names the repository by where it is (`home_of`), not by its key on the board: that one
+changes when a second folder of the same name is watched, and the same news would read as new.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from loopcaptain.board.discover import LoopView, Repo
+from loopcaptain.board.discover import LoopView, Repo, git_common_dir
 from loopcaptain.protocol.state import LoopState, OpenQuestion
 
 #: The statuses worth a message, in words for the message.
@@ -39,10 +42,28 @@ class Alert:
     state: LoopState
     #: The open question this alert is about; None for news of the loop's status.
     question: OpenQuestion | None = None
+    #: The key as it was written while it named the repository by its key on the board: news
+    #: remembered under it was told.
+    earlier_key: str = ""
+
+    @property
+    def keys(self) -> frozenset[str]:
+        return frozenset({self.key, self.earlier_key})
 
     @property
     def headline(self) -> str:
         return f"{self.title} {ALERT_TEXT[self.status]}"
+
+
+def home_of(repo: Repo) -> str:
+    """A repository by where it is, in a few characters: the `.git` its worktrees share, else its
+    folder. It stays when the board shows the repository under another key."""
+    return hashlib.sha256(str(git_common_dir(repo.path)).encode()).hexdigest()[:16]
+
+
+def marks_of(repo: Repo, loop_id: str) -> tuple[str, str]:
+    """What the keys of one loop's alerts begin with: now, and as they were written before."""
+    return f"{home_of(repo)}/{loop_id}", f"{repo.key}/{loop_id}"
 
 
 def question_mark(question: OpenQuestion | None) -> str:
@@ -68,7 +89,7 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
     state = view.state
     if state is None:
         return []
-    where = f"{view.repo.key}/{view.loop_id}"
+    where, earlier = marks_of(view.repo, view.loop_id)
     last = state.last_round
     round_mark = last.number if last else 0
     # A step that needs the person is shown as a question without being among the asked ones.
@@ -86,6 +107,7 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
                 f"{where}:question:{question_mark(question)}",
                 state,
                 question,
+                f"{earlier}:question:{question_mark(question)}",
             )
             for question in open_now
         ]
@@ -95,7 +117,9 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
     # A round that went silent is told once, however often it wakes and goes silent again. An end
     # is told with its time: a round tried again that ends the same way a second time is news.
     ended = last.finished.isoformat() if last and last.finished and kind in SETTLED else "-"
-    return [Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}:{ended}", state)]
+    what = f"{kind}:{round_mark}:{ended}"
+    told = Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{what}", state)
+    return [replace(told, earlier_key=f"{earlier}:{what}")]
 
 
 def alerts_of(views: list[LoopView]) -> list[Alert]:
@@ -106,5 +130,5 @@ def to_send(alerts: list[Alert], sent: frozenset[str], first_run: bool) -> list[
     """The alerts not sent before. On a channel's first run only the questions open right now are
     news: a loop that failed, went silent or ended before the channel existed is not, and counts
     as told."""
-    fresh = [alert for alert in alerts if alert.key not in sent]
+    fresh = [alert for alert in alerts if not alert.keys & sent]
     return [alert for alert in fresh if not (first_run and alert.question is None)]
