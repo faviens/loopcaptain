@@ -104,7 +104,8 @@ stdio, installed with its extra (`uv tool install 'loopcaptain[mcp]'`):
    a watched repository only those the loop names; never `.git` or
    `.env*`, never a file whose name is on a block-list of key and
    credential names, and the content of text files only.
-   It copies nothing and sends nothing anywhere. See
+   It copies nothing and sends nothing anywhere, except the pages to a
+   device let in under `serve --host-name`. See
    [SECURITY.md](SECURITY.md).
 
 ---

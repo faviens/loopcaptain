@@ -397,3 +397,18 @@ def test_the_security_text_says_what_a_device_on_a_named_host_can_do() -> None:
     assert "press Start, which runs the loop's declared start command on the laptop" in text
     assert "Never expose it publicly (`tailscale funnel`" in text
     assert "The key and the cookie of one host are refused on the other" in text
+
+
+def test_no_text_says_nothing_leaves_the_machine_without_naming_the_devices_let_in() -> None:
+    root = Path(__file__).resolve().parents[1]
+    security, faq, agents, llms = (
+        " ".join((root / name).read_text(encoding="utf-8").split())
+        for name in ("SECURITY.md", "docs/faq.md", "AGENTS.md", "docs/llms.txt")
+    )
+
+    assert "Nothing is sent off the machine." not in security
+    assert "go to the devices let in under `--host-name`, through that proxy, and nowhere else" in security
+    assert "sends nothing anywhere. It reads" not in faq
+    assert "Started with `--host-name`, it also answers a device of yours" in faq
+    assert "sends nothing anywhere, except the pages to a device let in under `serve --host-name`" in agents
+    assert "nothing leaves the machine except to the devices the person lets in" in llms

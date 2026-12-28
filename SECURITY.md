@@ -84,8 +84,10 @@ reaches a loop:
    devices reaches. Never expose it publicly (`tailscale funnel`, a
    public tunnel or a forwarded port): the entry key would then be all
    that stands between the internet and a command on your machine. No
-   page loads anything from another origin. Nothing is sent off the
-   machine.
+   page loads anything from another origin. By itself the board sends
+   nothing off the machine; the pages, and what they show of the
+   watched repositories, go to the devices let in under `--host-name`,
+   through that proxy, and nowhere else.
 7. **Who may use it:** every request, reading a page included, needs the
    session cookie that the address printed by `loopcaptain serve` sets;
    only the stylesheet, the script and the font are served without it.

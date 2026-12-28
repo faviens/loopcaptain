@@ -58,9 +58,13 @@ machine: `uv tool install loopcaptain`.
 
 ## Does anything leave my machine?
 
-No. The board listens on `127.0.0.1` only, loads nothing from another
-origin and sends nothing anywhere. It reads files in the repositories you
-tell it to watch and writes only the inbox lines you send. The
+Not unless you let another device in. The board listens on `127.0.0.1`
+only, loads nothing from another origin and sends nothing anywhere by
+itself. It reads files in the repositories you tell it to watch and
+writes only the inbox lines you send. Started with `--host-name`, it
+also answers a device of yours that reaches that name through a proxy
+on the machine and has opened the entry address: that device gets the
+pages, and with them what they show of your loops. The
 [threat model](security.md) says what it reads, runs and writes.
 
 ## How is this different from tracing and observability tools?
