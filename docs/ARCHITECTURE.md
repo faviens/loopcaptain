@@ -905,8 +905,8 @@ sends it nowhere. A device let in can do all the board does, Start
 included.
 
 **Why.** A person running loops wants to see where they stand and
-steer them when away from the laptop; it is the most asked-for use
-away from the desk. The pages already fit a 390-pixel screen. A
+steer them when away from the laptop. The pages already fit a
+390-pixel screen. A
 private network gives HTTPS and reaches only the person's devices,
 and the session cookie holds there as it does on the laptop. One key
 for both hosts let in whichever device came first and locked out the
