@@ -1070,6 +1070,46 @@ def test_a_question_answered_before_its_deadline_is_not_said_to_have_run_out(
     assert not bridge.memory.deadlines
 
 
+@pytest.mark.parametrize(
+    ("event", "fields"),
+    [
+        ("round_started", {"round": 3}),
+        ("question_closed", {"question": "price", "reason": "superseded"}),
+    ],
+)
+def test_a_question_that_ran_out_is_said_when_the_loop_has_gone_on_since(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock, event: str, fields: dict[str, Any]
+) -> None:
+    due = ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+
+    clock.pass_(11)
+    clock.write(scan, event, fields)  # the loop went on before the bridge looked again
+    bridge.notify()
+
+    assert [message["text"].splitlines()[0] for message in fake.sent[1:]] == [
+        f"Market scan: no answer came by {due:%Y-%m-%d %H:%M} UTC. The loop goes on with: Per seat"
+    ]
+
+
+def test_a_reply_after_the_deadline_does_not_count_as_an_answer_in_time(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopcaptain.protocol.store.now", clock.now)
+    due = ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+
+    clock.pass_(11)
+    store.append_inbox(scan, "scan", "reply", "Per site", 2, question="price")
+    bridge.notify()
+
+    assert [message["text"].splitlines()[0] for message in fake.sent[1:]] == [
+        f"Market scan: no answer came by {due:%Y-%m-%d %H:%M} UTC. The loop goes on with: Per seat"
+    ]
+
+
 # ---- pairing ----
 
 

@@ -293,7 +293,8 @@ class Bridge:
 
     def ran_out(self, key: str, kept: dict[str, str], due: datetime) -> bool:
         """Whether the question was still open when its time ran out: read as of that moment, an
-        answered or closed one is gone, and one nobody answered is still there."""
+        answered or closed one is gone, and one nobody answered is still there, whatever the
+        loop or the person wrote after."""
         found = find_loop(self.config(), kept.get("repo", ""), kept.get("loop", ""))
         state = load_loop(found[0], kept.get("loop", ""), at=due).state if found else None
         if found is None or state is None:

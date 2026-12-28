@@ -305,10 +305,15 @@ def give_its_key(folder: Path) -> None:
 
 
 def load_loop(repo: Repo, loop_id: str, at: datetime | None = None, process_alive: bool = False) -> LoopView:
+    """One loop as it stands now, or with `at` as it stood then: what the loop and the person
+    wrote after that moment is left out."""
     try:
         manifest = store.read_manifest(repo.path, loop_id)
         events, event_problems = store.read_events(repo.path, loop_id)
         inbox, inbox_problems = store.read_inbox(repo.path, loop_id)
+        if at is not None:
+            events = [event for event in events if event.ts <= at]
+            inbox = [entry for entry in inbox if entry.ts <= at]
         folder = store.loop_dir(repo.path, loop_id)
         give_its_key(folder)  # first: it lists the lines an inbox held before the loop had a key
         untrusted = untrusted_ids(inbox, loop_id, folder)
