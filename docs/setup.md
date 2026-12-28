@@ -166,8 +166,9 @@ telegram:
    and ends in the same signed inbox line. A loop can not be started from
    a chat. Send `/status` for every loop's status.
 4. Each piece of news goes out once; it is tried again while no chat
-   could be reached, and a loop that stalls a second time in one round
-   is news again; what was sent is kept in
+   could be reached. A loop that goes silent, wakes and goes silent
+   again in one round is told once for that round; what was sent is
+   kept in
    `telegram.json` in the board's state folder
    (`~/.local/state/loopcaptain`, or the folder `LOOPCAPTAIN_STATE`
    names), wherever it is started from.

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import time
 import types
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +201,7 @@ def test_the_first_run_skips_a_loop_that_ended_before_it(
     helper.emit("scan", "round_finished", {"round": 2, "verdict": "done", "summary": "Closed."}, scan)
     bridge = bridge_for(scan, tmp_path, fake)
 
+    assert bridge.notify() == 0
     assert bridge.notify() == 0
 
 
@@ -563,3 +566,67 @@ def test_a_round_that_ends_waiting_without_a_question_is_told_once(
     assert bridge.notify() == 1
     assert bridge.notify() == 0
     assert fake.sent[0]["text"].splitlines()[0] == "Market scan waits for you"
+
+
+class Clock:
+    """The time the bridge reads loops at, moved by hand: silence is a matter of the clock."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.ahead = timedelta(0)
+        monkeypatch.setattr("loopcaptain.board.discover.now", self.now)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC) + self.ahead
+
+    def pass_(self, minutes: int) -> None:
+        self.ahead += timedelta(minutes=minutes)
+
+    def write(self, repo: Path, event: str, fields: dict[str, Any], loop: str = "scan") -> None:
+        """A line of the loop's, stamped with this clock's time."""
+        stamp = self.now().isoformat().replace("+00:00", "Z")
+        with (repo / ".loops" / loop / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps({"ts": stamp, "event": event, **fields}) + "\n")
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    return Clock(monkeypatch)
+
+
+def test_a_loop_that_goes_silent_and_wakes_and_goes_silent_is_told_once_a_round(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()  # the first run: the loop is running, nothing to say
+
+    clock.pass_(60)
+    assert bridge.notify() == 1
+    clock.write(scan, "step_started", {"round": 2, "step": "build"})
+    assert bridge.notify() == 0  # running again
+    clock.pass_(60)
+    assert bridge.notify() == 0  # silent again, in the round already told
+    clock.write(scan, "round_finished", {"round": 2, "verdict": "continue", "summary": "On."})
+    clock.write(scan, "round_started", {"round": 3})
+    clock.pass_(60)
+    assert bridge.notify() == 1
+
+    assert [message["text"].splitlines()[:2] for message in fake.sent] == [
+        ["Market scan has gone silent", "some-repo · round 2"],
+        ["Market scan has gone silent", "some-repo · round 3"],
+    ]
+
+
+def test_a_round_that_fails_again_after_a_new_try_is_told_again(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, scan)
+    assert bridge.notify() == 1
+    time.sleep(0.002)
+    helper.emit("scan", "round_started", {"round": 2}, scan)
+    assert bridge.notify() == 0
+    time.sleep(0.002)
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, scan)
+
+    assert bridge.notify() == 1

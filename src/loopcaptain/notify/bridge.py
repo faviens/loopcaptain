@@ -175,14 +175,16 @@ class Bridge:
         alerts = alerts_of(views)
         sent = frozenset(self.memory.sent)
         fresh = to_send(alerts, sent, first_run=not self.memory.started)
-        # A loop read this time keeps only its current news: news it has moved past cannot come
-        # back under the same key, except a stall in the same round, which is news again. A loop
-        # not read this time (a broken file, a folder gone for a moment) keeps what was sent.
-        read = tuple(f"{view.repo.key}/{view.loop_id}:" for view in views if view.state is not None)
+        # What was sent stays sent while it is still so, and for the last KEEP pieces of news
+        # after: a loop that leaves a status and comes back to it in the same round (silent,
+        # awake, silent) has been told already.
+        current = {alert.key for alert in alerts}
         news = {alert.key for alert in fresh}
-        kept = tuple(key for key in self.memory.sent if not key.startswith(read))[-KEEP:]
-        current = kept + tuple(alert.key for alert in alerts if alert.key not in news)
-        self.save(replace(self.memory, started=True, sent=current))
+        past = tuple(key for key in self.memory.sent if key not in current)[-KEEP:]
+        # What is so now and is not about to be sent counts as sent: told before, or left out on
+        # the first run.
+        settled = tuple(alert.key for alert in alerts if alert.key not in news)
+        self.save(replace(self.memory, started=True, sent=(*past, *settled)))
         for alert in fresh:
             memory = self.deliver(self.memory, alert)
             self.save(replace(memory, sent=(*memory.sent, alert.key)))

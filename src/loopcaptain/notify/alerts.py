@@ -83,7 +83,10 @@ def alert_of(view: LoopView) -> Alert | None:
     kind = "waits" if state.status == "waiting" else state.status
     if kind not in ALERT_TEXT or (kind == "waits" and heard_since_round_began(state)):
         return None
-    return Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}", state)
+    # A round that went silent is told once, however often it wakes and goes silent again. An end
+    # is told with its time: a round tried again that ends the same way a second time is news.
+    ended = last.finished.isoformat() if last and last.finished and kind in SETTLED else "-"
+    return Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}:{ended}", state)
 
 
 def alerts_of(views: list[LoopView]) -> list[Alert]:
