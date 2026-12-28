@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import stat
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,14 +24,17 @@ from loopcaptain.protocol.models import (
     INBOX_FILE,
     MANIFEST_FILE,
     AnyEvent,
+    FindingRef,
     InboxEntry,
     InboxKind,
     InboxRead,
     Manifest,
+    Question,
     is_slug,
     now,
 )
-from loopcaptain.protocol.signing import sign
+from loopcaptain.protocol.signing import BoardKeys, hand_out, is_signed, marks, read_loop_key
+from loopcaptain.protocol.state import STALE_AFTER
 
 #: The most the board reads of one file. A summary log of a long loop is a few hundred kilobytes.
 MAX_LOG_BYTES = 20_000_000
@@ -63,12 +67,18 @@ def loop_dir(repo: Path, loop_id: str) -> Path:
 def speaks_protocol(manifest: Path) -> bool:
     """Whether a loop.json is this protocol's: it carries the `protocol` field.
 
-    Other tools keep their own files in a folder called `.loops/`; those are skipped quietly.
+    Other tools keep their own files in a folder called `.loops/`; those are skipped quietly. A
+    loop.json that is not JSON at all counts as a loop: `read_manifest` then says what is wrong
+    with it, where skipping it would let a loop with a typing mistake vanish without a word.
     """
     try:
-        data = json.loads(read_bounded(manifest, MAX_MANIFEST_BYTES))
-    except (FileNotFoundError, StoreError, ValueError):
+        text = read_bounded(manifest, MAX_MANIFEST_BYTES)
+    except (FileNotFoundError, StoreError):
         return False
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return True
     return isinstance(data, dict) and "protocol" in data
 
 
@@ -179,7 +189,8 @@ def complete_lines(path: Path) -> list[tuple[int, str]]:
     except FileNotFoundError:
         return []
     whole = text if text.endswith("\n") else text[: text.rfind("\n") + 1]
-    return [(n, line) for n, line in enumerate(whole.splitlines(), start=1) if line.strip()]
+    # A line ends at "\n" and nowhere else: a text may hold U+2028 or U+0085, which `splitlines` cuts at.
+    return [(n, line) for n, line in enumerate(whole.split("\n"), start=1) if line.strip()]
 
 
 def parse_event(data: dict[str, Any]) -> AnyEvent:
@@ -190,15 +201,51 @@ def append_event(repo: Path, loop_id: str, event: AnyEvent) -> None:
     append_line(loop_dir(repo, loop_id) / EVENTS_FILE, event.model_dump_json(exclude_none=True))
 
 
+#: The logs read last, by path, with the file state they were read at. One page reads a loop's
+#: log several times (the page, its checks, the header's figures), and a page that reloads itself
+#: reads it again though nothing was written: a log is parsed once per state of its file.
+READ_LOGS: dict[Path, tuple[tuple[int, int, int], list[AnyEvent], list[Problem]]] = {}
+#: How many bytes of log the parsed copies may stand for; the logs read longest ago go first.
+KEPT_LOG_BYTES = 3 * MAX_LOG_BYTES
+#: Pages are answered from several threads; the copies are one dict.
+READ_LOGS_LOCK = threading.Lock()
+
+
+def file_state(path: Path) -> tuple[int, int, int] | None:
+    """What tells one state of a file from the next without reading it; None where it cannot be told."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
+
+
 def read_events(repo: Path, loop_id: str) -> tuple[list[AnyEvent], list[Problem]]:
+    """A loop's events and the lines that are none. Parsed once per state of the file: its time,
+    size and inode. Events are immutable, so the parsed ones are shared; the lists are the caller's."""
+    path = loop_dir(repo, loop_id) / EVENTS_FILE
+    state = file_state(path)
+    with READ_LOGS_LOCK:
+        kept = READ_LOGS.get(path)
+        if kept is not None and state is not None and kept[0] == state:
+            READ_LOGS[path] = READ_LOGS.pop(path)  # read last, so dropped last
+            return list(kept[1]), list(kept[2])
     events: list[AnyEvent] = []
     problems: list[Problem] = []
-    for number, line in complete_lines(loop_dir(repo, loop_id) / EVENTS_FILE):
+    for number, line in complete_lines(path):
         try:
             events.append(EVENT.validate_json(line))
         except ValidationError as error:
             problems.append(Problem(EVENTS_FILE, number, short_error(error)))
-    return events, problems
+    with READ_LOGS_LOCK:
+        READ_LOGS.pop(path, None)
+        # Kept only if the file did not change while it was read: a line written meanwhile would
+        # otherwise be missing from the copy until the next write.
+        if state is not None and state == file_state(path):
+            READ_LOGS[path] = (state, events, problems)
+            while len(READ_LOGS) > 1 and sum(kept[0][1] for kept in READ_LOGS.values()) > KEPT_LOG_BYTES:
+                READ_LOGS.pop(next(iter(READ_LOGS)))
+    return list(events), list(problems)
 
 
 def append_inbox(
@@ -207,12 +254,13 @@ def append_inbox(
     kind: InboxKind,
     text: str = "",
     round_: int | None = None,
-    key: bytes | None = None,
+    keys: BoardKeys | None = None,
     question: str | None = None,
     choice: str | None = None,
+    finding: FindingRef | None = None,
 ) -> InboxEntry:
-    """What the person sends, signed with `key` when given. The loop's folder must exist: the board
-    never creates a loop."""
+    """What the person sends, signed for this loop when `keys` are given, and the loop's key put
+    where the loop looks for it. The loop's folder must exist: the board never creates a loop."""
     folder = loop_dir(repo, loop_id)
     if not (folder / MANIFEST_FILE).is_file():
         raise StoreError(f"no loop {loop_id!r} in {repo.name}")
@@ -226,10 +274,12 @@ def append_inbox(
         round=round_,
         question=question,
         choice=choice,
+        finding=finding,
         loop=loop_id,
     )
-    if key is not None:
-        entry = entry.model_copy(update={"sig": sign(entry.body(), key)})
+    if keys is not None:
+        hand_out(keys, folder)
+        entry = entry.model_copy(update=marks(entry.body(), keys, folder))
     append_line(folder / INBOX_FILE, entry.model_dump_json(exclude_none=True))
     return entry
 
@@ -259,16 +309,38 @@ def take_inbox(repo: Path, loop_id: str) -> list[InboxEntry]:
     return fresh
 
 
+def taken(repo: Path, loop_id: str) -> list[dict[str, Any]]:
+    """What the person sent since the last call, as every way in hands it to a loop: each entry
+    with `signed` (true only for a line the board wrote for this loop, None where the loop's key
+    cannot be read) and `stale` (a reply to an earlier asking of its question). Marks them read."""
+    key = read_loop_key(loop_dir(repo, loop_id))
+    events, _ = read_events(repo, loop_id)
+    asked = {event.id: event.ts for event in events if isinstance(event, Question) and event.id}
+    return [
+        {
+            **entry.model_dump(mode="json", exclude_none=True),
+            "signed": is_signed(entry.body(), key, loop_id),
+            "stale": entry.question in asked and entry.ts < asked[entry.question],
+        }
+        for entry in take_inbox(repo, loop_id)
+    ]
+
+
 def fingerprint(repo: Path, loop_id: str) -> str:
-    """Changes whenever any of the loop's files does; the page polls it to know when to reload."""
+    """Changes whenever any of the loop's files does, and once more when the loop has written
+    nothing for so long that a round under way reads as stalled; the page polls it to know when
+    to reload. From file stats alone: the poll comes every few seconds and must not read a loop."""
     parts = []
+    written = 0.0
     for name in (MANIFEST_FILE, EVENTS_FILE, INBOX_FILE):
         try:
             stat = (loop_dir(repo, loop_id) / name).stat()
             parts.append(f"{stat.st_mtime_ns}-{stat.st_size}")
+            written = stat.st_mtime if name == EVENTS_FILE else written
         except OSError:
             parts.append("0")
-    return ".".join(parts)
+    quiet = now().timestamp() - written > STALE_AFTER.total_seconds()
+    return ".".join([*parts, "quiet" if quiet else "fresh"])
 
 
 def dump(data: object) -> str:

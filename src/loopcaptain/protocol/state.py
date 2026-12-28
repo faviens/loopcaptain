@@ -6,8 +6,11 @@ argument so "running or stalled" can be tested.
 
 from __future__ import annotations
 
+import math
+import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from loopcaptain.protocol.models import (
@@ -18,6 +21,7 @@ from loopcaptain.protocol.models import (
     Heartbeat,
     InboxEntry,
     InboxRead,
+    LoopStarted,
     LoopStopped,
     Manifest,
     Metric,
@@ -34,6 +38,9 @@ from loopcaptain.protocol.models import (
 #: A round with no new line for this long counts as stalled, not running. A research step with
 #: many agents can be quiet for a while; an hour of silence is a stopped process.
 STALE_AFTER = timedelta(minutes=45)
+
+#: How far ahead of the reader's clock a line may be stamped and still count as a sign of life.
+CLOCK_SKEW = timedelta(minutes=5)
 
 #: Stop reasons that mean a limit of the loop's own was reached.
 CAP_REASONS = frozenset({"round_cap", "cost_cap", "runtime_cap"})
@@ -75,6 +82,8 @@ class StepRun:
     step: str
     label: str = ""
     status: RunStatus = "running"
+    #: A gate's answer, where the step gave one: passed or not, apart from a step that broke.
+    passed: bool | None = None
     started: datetime | None = None
     finished: datetime | None = None
     summary: str = ""
@@ -103,6 +112,7 @@ class RoundState:
     finished: datetime | None = None
     plan: str = ""
     plan_artifact: str | None = None
+    mode: str = ""
     runs: tuple[StepRun, ...] = ()
     verdict: str | None = None
     stop_reason: str | None = None
@@ -116,20 +126,32 @@ class RoundState:
     metrics: tuple[Metric, ...] = ()
     outcome: str | None = None
     next_at: datetime | None = None
+    #: What earlier tries of this round spent before it started again: gone from the page, not
+    #: from the bill.
+    earlier_costs: tuple[Cost, ...] = ()
 
     @property
     def running(self) -> bool:
         return self.verdict is None
 
     @property
-    def costs(self) -> tuple[Cost, ...]:
+    def own_costs(self) -> tuple[Cost, ...]:
+        """What this try of the round spent."""
         if self.round_cost is not None:
             return (self.round_cost,)
         return tuple(run.cost for run in self.runs if run.cost)
 
     @property
+    def costs(self) -> tuple[Cost, ...]:
+        return (*self.earlier_costs, *self.own_costs)
+
+    @property
+    def earlier_usd(self) -> float:
+        return finite_sum(cost.usd for cost in self.earlier_costs)
+
+    @property
     def cost_usd(self) -> float:
-        return sum(cost.usd for cost in self.costs)
+        return finite_sum(cost.usd for cost in self.costs)
 
     @property
     def tokens(self) -> int:
@@ -171,11 +193,23 @@ class OpenQuestion:
     options: tuple[Option, ...] = ()
     #: Not a question the loop asked but a step that failed in a way only the person can fix.
     needs_person: bool = False
+    #: What the loop goes on with without an answer: an option's id, or a sentence.
+    default: str = ""
+
+    @property
+    def default_text(self) -> str:
+        """The default as the person reads it: the label of the option it names, else as written."""
+        return next((option.label for option in self.options if option.id == self.default), self.default)
 
     @property
     def gives_up(self) -> datetime | None:
         """When a blocking loop stops waiting and goes on without the answer."""
-        return self.asked + timedelta(seconds=self.timeout_s) if self.blocks and self.timeout_s else None
+        if not (self.blocks and self.timeout_s):
+            return None
+        try:
+            return self.asked + timedelta(seconds=self.timeout_s)
+        except OverflowError:
+            return None  # a wait longer than the calendar: the loop never gives up
 
 
 @dataclass(frozen=True)
@@ -211,11 +245,30 @@ class ItemState:
 
 
 @dataclass(frozen=True)
+class StartState:
+    """The latest start of the loop's process: which start it is, its round budget, the rounds it ran."""
+
+    number: int
+    budget: int | None = None
+    #: The rounds this start began, in order, and those of them that finished.
+    begun: tuple[int, ...] = ()
+    finished: tuple[int, ...] = ()
+
+    @property
+    def used_up(self) -> bool:
+        """This start has finished as many rounds as it was given: it has ended, not gone quiet."""
+        return self.budget is not None and len(self.finished) >= self.budget
+
+
+@dataclass(frozen=True)
 class LoopState:
     manifest: Manifest
     rounds: tuple[RoundState, ...] = ()
     status: Status = "new"
     question: OpenQuestion | None = None
+    #: Every question the loop asked that is still open, in the order asked; `question` is the
+    #: one the person is shown first.
+    questions: tuple[OpenQuestion, ...] = ()
     inbox: tuple[InboxState, ...] = ()
     items: tuple[ItemState, ...] = ()
     last_event: datetime | None = None
@@ -227,6 +280,8 @@ class LoopState:
     expected: datetime | None = None
     #: The last line in words, for a loop that went silent.
     last_line: str = ""
+    #: The latest `loop_started`, for a loop that says when its process starts.
+    start: StartState | None = None
 
     @property
     def last_round(self) -> RoundState | None:
@@ -234,7 +289,7 @@ class LoopState:
 
     @property
     def cost_usd(self) -> float:
-        return sum(r.cost_usd for r in self.rounds)
+        return finite_sum(r.cost_usd for r in self.rounds)
 
     @property
     def tokens(self) -> int:
@@ -243,6 +298,20 @@ class LoopState:
     @property
     def minutes(self) -> int:
         return sum(r.minutes or 0 for r in self.rounds)
+
+    def settling(self, run: StepRun, finding: FindingState) -> InboxState | None:
+        """The person's latest word on an open finding from the board, which the loop has yet to act on.
+
+        Only a line the board signed, written after the run raised the finding: ids start over in
+        every review, so a word on finding "1" of an earlier round is not a word on this one."""
+        raised = run.finished or run.started
+        for item in reversed(self.inbox):
+            ref = item.entry.finding
+            if not ref or not item.trusted or not item.entry.sig or (raised and item.entry.ts < raised):
+                continue
+            if ref.step == run.step and ref.id == finding.id and (ref.label or "") == run.label:
+                return item
+        return None
 
     @property
     def open_findings(self) -> tuple[tuple[StepRun, FindingState], ...]:
@@ -254,6 +323,12 @@ class LoopState:
             if any(run.findings for run in round_.runs) or not round_.running:
                 return tuple((run, f) for run in round_.runs for f in run.open_findings)
         return ()
+
+    @property
+    def turns_at(self) -> datetime | None:
+        """When the loop's own word for when it is back runs out: from then on its status is another,
+        though no file changed. None where the loop made no such promise."""
+        return later(self.expected, STALE_AFTER) if self.expected is not None else None
 
     @property
     def stop_requested(self) -> bool:
@@ -287,38 +362,50 @@ def fold(
     `untrusted`: ids of inbox entries whose signature failed. They are shown, but they answer no
     question and request no stop: an agent of the loop may have written them.
     """
+    manifest = countable_manifest(manifest)
     rounds: dict[int, RoundState] = {}
     items: dict[str, ItemState] = {}
     read_ids: set[str] = set()
-    last_question: Question | None = None
+    asked: list[Question] = []
     ended: LoopStopped | None = None
     expected: datetime | None = None
+    start: StartState | None = None
 
     for event in events:
+        start = count_start(start, event)
         if isinstance(event, RoundStarted):
             ended = None
             expected = None  # a new round is its own sign of life; an older promise is spent
-            if last_question is not None and last_question.blocks:
-                # The loop stood still for this question and has now started a round: it went on,
-                # with an answer or without one.
-                last_question = None
-            # A round that starts again starts clean: its earlier runs and verdict are history.
+            # The loop stood still for a blocking question and has now started a round: it went
+            # on, with an answer or without one.
+            asked = [question for question in asked if not question.blocks]
+            # A round that starts again starts clean: its earlier runs and verdict are history, and
+            # what they spent still counts.
+            before = rounds.get(event.round)
             rounds[event.round] = RoundState(
-                event.round, started=event.when, plan=event.plan, plan_artifact=event.artifact
+                event.round,
+                earlier_costs=before.costs if before else (),
+                started=event.when,
+                plan=event.plan,
+                plan_artifact=event.artifact,
+                mode=event.mode,
             )
         elif isinstance(event, StepStarted | StepFinished | FindingClosed | RoundFinished):
             current = rounds.get(event.round, RoundState(event.round, started=event.when))
             rounds[event.round] = apply_to_round(current, event)
             if isinstance(event, RoundFinished):
-                expected = promise(event.next_at, event.ts)
+                expected = promise(event.next_at, event.ts, at)
         elif isinstance(event, Question):
-            last_question = event
+            # A question asked again under its id takes the place of the earlier asking, and one
+            # without an id the place of the last one without: only named questions stand side by side.
+            asked = [q for q in asked if q.id != event.id] + [event]
             if event.round is not None and event.round in rounds:
-                asked = rounds[event.round]
-                rounds[event.round] = replace(asked, questions=(*asked.questions, event.text))
+                within = rounds[event.round]
+                rounds[event.round] = replace(within, questions=(*within.questions, event.text))
         elif isinstance(event, QuestionClosed):
-            if last_question is not None and event.question in (None, last_question.id):
-                last_question = None
+            # It names the question it closes; without a name it closes the latest.
+            named = [q for q in asked if q.id == event.question] if event.question else asked[-1:]
+            asked = [q for q in asked if q not in named[-1:]]
         elif isinstance(event, Check):
             item = items.get(event.item, ItemState(event.item))
             check = CheckState(
@@ -329,13 +416,16 @@ def fold(
             read_ids.update(event.ids)
         elif isinstance(event, LoopStopped):
             ended = event
+        elif isinstance(event, LoopStarted):
+            ended = None  # started again: an earlier end is history
         elif isinstance(event, Heartbeat):
-            expected = promise(event.next_at, event.ts) or expected
+            expected = promise(event.next_at, event.ts, at) or expected
 
     ordered = tuple(rounds[n] for n in sorted(rounds))
     trusted = [entry for entry in inbox if entry.id not in untrusted]
-    question = open_question(last_question, trusted, at) or needs_person(ordered, trusted)
-    last_event = max((event.ts for event in events), default=None)
+    questions = open_questions(asked, trusted, at)
+    question = shown_first(questions) or needs_person(ordered, trusted)
+    last_event = max((event.ts for event in events if event.ts <= at + CLOCK_SKEW), default=None)
     declared = {step.id for step in manifest.steps}
     undeclared: list[str] = []
     for round_ in ordered:
@@ -343,6 +433,8 @@ def fold(
             if run.step not in declared and run.step not in undeclared:
                 undeclared.append(run.step)
     status = status_of(manifest, ordered, question, last_event, at, process_alive, expected)
+    if status == "idle" and start is not None and start.used_up:
+        status = "capped"
     if ended is not None and not process_alive and not (ordered and ordered[-1].running):
         status = ended_status(ended)
     return LoopState(
@@ -350,6 +442,7 @@ def fold(
         rounds=ordered,
         status=status,
         question=question,
+        questions=tuple(questions),
         inbox=tuple(InboxState(entry, entry.id in read_ids, entry.id not in untrusted) for entry in inbox),
         items=tuple(items.values()),
         last_event=last_event,
@@ -357,7 +450,21 @@ def fold(
         ended=ended,
         expected=expected,
         last_line=describe(events[-1]) if events else "",
+        start=start,
     )
+
+
+def count_start(start: StartState | None, event: AnyEvent) -> StartState | None:
+    """The latest start after this event: a `loop_started` opens the next, a round counts in the open one."""
+    if isinstance(event, LoopStarted):
+        return StartState(start.number + 1 if start else 1, event.rounds)
+    if start is None:
+        return None
+    if isinstance(event, RoundStarted) and event.round not in start.begun:
+        return replace(start, begun=(*start.begun, event.round))
+    if isinstance(event, RoundFinished) and event.round in start.begun and event.round not in start.finished:
+        return replace(start, finished=(*start.finished, event.round))
+    return start
 
 
 def describe(event: AnyEvent) -> str:
@@ -376,12 +483,65 @@ def describe(event: AnyEvent) -> str:
 #: The furthest a loop may promise its next sign of life: past this it is stalled, whatever it said.
 LONGEST_PROMISE = timedelta(days=7)
 
+#: The last moment the calendar holds: a time plus a span past it reads as this, never as an error.
+END_OF_TIME = datetime.max.replace(tzinfo=UTC)
 
-def promise(next_at: datetime | None, written: datetime) -> datetime | None:
-    """When the loop said it is back, capped: a `next_at` in 2099 must not hide a dead loop forever."""
-    if next_at is None:
+
+def later(moment: datetime, span: timedelta) -> datetime:
+    """`moment + span`, kept within the calendar: a loop may write the year 9999."""
+    try:
+        return moment + span
+    except OverflowError:
+        return END_OF_TIME
+
+
+def promise(next_at: datetime | None, written: datetime, at: datetime) -> datetime | None:
+    """When the loop said it is back, capped: a `next_at` in 2099 must not hide a dead loop forever.
+
+    A line stamped ahead of the reader's clock promises nothing, as it is no sign of life either.
+    """
+    if next_at is None or written > at + CLOCK_SKEW:
         return None
-    return min(next_at, written + LONGEST_PROMISE)
+    return min(next_at, later(written, LONGEST_PROMISE))
+
+
+#: The largest count a sum takes; a larger one has no float and counts as absent.
+LARGEST_COUNT = 2**63 - 1
+COUNTS = ("tokens_in", "tokens_out", "tokens_cache_read", "tokens_cache_write", "turns")
+
+
+def finite_sum(figures: Iterable[float]) -> float:
+    """A sum of finite figures that stays finite: one too large for a float holds the largest instead."""
+    return min(sum(figures, 0.0), sys.float_info.max)
+
+
+def countable_cost(cost: Cost | None) -> Cost | None:
+    """A cost as the sums take it: a figure that is not finite, or no float can hold, counts as absent."""
+    if cost is None:
+        return None
+    changes: dict[str, object] = {name: 0 for name in COUNTS if getattr(cost, name) > LARGEST_COUNT}
+    if not math.isfinite(cost.usd):
+        changes["usd"] = 0.0
+    return cost.model_copy(update=changes) if changes else cost
+
+
+def countable_metrics(metrics: list[Metric]) -> tuple[Metric, ...]:
+    """The measures a page and a chart can draw: one that is not finite is absent, so is such a target."""
+    return tuple(
+        metric
+        if metric.target is None or math.isfinite(metric.target)
+        else metric.model_copy(update={"target": None})
+        for metric in metrics
+        if math.isfinite(metric.value)
+    )
+
+
+def countable_manifest(manifest: Manifest) -> Manifest:
+    """The loop's caps as the board compares against them: a cost cap that is not finite is none."""
+    cap = manifest.cost_cap_usd
+    if cap is None or math.isfinite(cap):
+        return manifest
+    return manifest.model_copy(update={"cost_cap_usd": None})
 
 
 def ended_status(ended: LoopStopped) -> Status:
@@ -401,7 +561,7 @@ def needs_person(rounds: tuple[RoundState, ...], inbox: list[InboxEntry]) -> Ope
     for run in reversed(rounds[-1].runs):
         if run.error is None or run.error.kind != "needs_person" or run.finished is None:
             continue
-        if any(entry.kind == "reply" and entry.ts >= run.finished for entry in inbox):
+        if any(entry.kind == "reply" and not entry.finding and entry.ts >= run.finished for entry in inbox):
             return None
         text = f"{run.step}{f' ({run.label})' if run.label else ''}: {run.error.text or run.summary}"
         return OpenQuestion(text, run.finished, rounds[-1].number, blocks=True, needs_person=True)
@@ -421,8 +581,8 @@ def apply_to_round(
             next=event.next,
             commit=event.commit,
             verdict_artifact=event.artifact,
-            round_cost=event.cost,
-            metrics=tuple(event.metrics),
+            round_cost=countable_cost(event.cost),
+            metrics=countable_metrics(event.metrics),
             outcome=event.outcome,
             next_at=event.next_at,
         )
@@ -451,12 +611,13 @@ def apply_to_round(
         before,
         label=event.label,
         status=event.status,
+        passed=event.passed,
         finished=event.when,
         summary=event.summary,
         artifact=event.artifact,
         findings=tuple(FindingState(f.id, f.text, f.severity) for f in event.findings),
-        cost=event.cost,
-        metrics=tuple(event.metrics),
+        cost=countable_cost(event.cost),
+        metrics=countable_metrics(event.metrics),
         attempt=event.attempt,
         error=event.error,
         session=event.session,
@@ -483,19 +644,39 @@ def replace_at(runs: tuple[StepRun, ...], index: int, run: StepRun) -> tuple[Ste
     return (*runs[:index], run, *runs[index + 1 :])
 
 
-def open_question(last: Question | None, inbox: list[InboxEntry], at: datetime) -> OpenQuestion | None:
-    """The loop's last question, unless the person has replied since, or the loop stopped waiting.
+def shown_first(questions: list[OpenQuestion]) -> OpenQuestion | None:
+    """Of several open questions, the one the person is shown: the earliest the loop stands still
+    for, else the earliest. The others follow as each is answered."""
+    return next((question for question in questions if question.blocks), questions[0] if questions else None)
 
-    A blocking question with a timeout is over once the timeout has passed: the loop went on.
+
+def open_questions(asked: list[Question], inbox: list[InboxEntry], at: datetime) -> list[OpenQuestion]:
+    """The questions the loop asked that nobody has answered, in the order asked.
+
+    One reply answers one question: the one it names, or without a name the one that was shown
+    when it was written. A blocking question with a timeout is over once the timeout has passed:
+    the loop went on.
     """
-    if last is None:
-        return None
-    if any(entry.kind == "reply" and entry.ts >= last.ts for entry in inbox):
-        return None
-    question = OpenQuestion(
-        last.text, last.ts, last.round, last.blocks, last.timeout_s, last.id, tuple(last.options)
-    )
-    return None if question.gives_up and question.gives_up < at else question
+    waiting = [
+        OpenQuestion(
+            question.text,
+            question.ts,
+            question.round,
+            question.blocks,
+            question.timeout_s,
+            question.id,
+            tuple(question.options),
+            default=question.default,
+        )
+        for question in asked
+    ]
+    replies = [entry for entry in inbox if entry.kind == "reply" and not entry.finding]
+    for reply in sorted(replies, key=lambda entry: entry.ts):
+        before = [question for question in waiting if question.asked <= reply.ts]
+        named = [question for question in before if question.id == reply.question]
+        answered = (named[-1] if named else None) if reply.question else shown_first(before)
+        waiting = [question for question in waiting if question is not answered]
+    return [question for question in waiting if not (question.gives_up and question.gives_up < at)]
 
 
 def status_of(
@@ -507,11 +688,15 @@ def status_of(
     process_alive: bool,
     expected: datetime | None = None,
 ) -> Status:
+    # A loop that stands still for the person waits, between rounds too and with its process alive.
+    stands_still = question is not None and question.blocks
     if not rounds:
-        return "running" if process_alive else "new"
+        if process_alive:
+            return "waiting" if stands_still else "running"
+        return "new"
     last = rounds[-1]
     # Silence is fine until the loop's own word for when it is back, and for a while after any line.
-    promised = expected is not None and at <= expected + STALE_AFTER
+    promised = expected is not None and at <= later(expected, STALE_AFTER)
     if last.running:
         # A round under way waits only where the loop said it stands still, or where it has gone
         # silent with a question open. A question the loop asked in passing does not stop it.
@@ -520,7 +705,7 @@ def status_of(
             return "waiting"
         return "running" if fresh else "stalled"
     if process_alive:
-        return "running"
+        return "waiting" if stands_still else "running"
     if last.verdict == "done":
         return "done"
     if last.verdict == "failed":
@@ -582,8 +767,11 @@ def no_progress_signs(state: LoopState) -> list[str]:
     if len(recent) == FLAT_ROUNDS:
         counts = [len(open_material(r)) for r in recent]
         if counts[0] and counts[-1] >= counts[0] and not any(s.startswith("the same") for s in signs):
+            span = f"round {recent[0].number} to {recent[-1].number}"
             signs.append(
-                f"open material findings did not fall over rounds {recent[0].number} to {recent[-1].number}"
+                f"open material findings stayed at {counts[0]} from {span}"
+                if counts[-1] == counts[0]
+                else f"open material findings rose from {counts[0]} to {counts[-1]} from {span}"
             )
         names = {m.name for r in recent for m in r.all_metrics}
         for name in sorted(names):
@@ -591,5 +779,9 @@ def no_progress_signs(state: LoopState) -> list[str]:
             if all(v is not None for v in values) and len({v.value for v in values if v}) == 1:
                 last_metric = values[-1]
                 if last_metric is not None and last_metric.met is not True:
-                    signs.append(f"{name} has not moved for {FLAT_ROUNDS} rounds")
+                    label = name.replace("_", " ").strip()
+                    value = f"{last_metric.value:g} {last_metric.unit}".strip()
+                    signs.append(
+                        f"{label} stayed at {value} from round {recent[0].number} to {recent[-1].number}"
+                    )
     return signs

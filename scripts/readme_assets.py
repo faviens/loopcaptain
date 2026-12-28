@@ -1,11 +1,12 @@
-"""Draw the README's banner, the how-it-works picture and the architecture's parts, light and dark: `make readme`.
+"""Draw the README's banner and the pictures of the architecture and security pages, light and dark: `make readme`.
 
-Plain SVG in the board's own palette (warm canvas, ink, one iris accent), written to docs/assets/.
+Plain SVG in the board's own palette (paper, ink, one red), written to docs/assets/.
 No dependency, so the pictures are redrawn the same on any machine.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -15,30 +16,32 @@ MONO = "ui-monospace, SF Mono, Menlo, monospace"
 
 THEMES: dict[str, dict[str, str]] = {
     "light": {
-        "paper": "#F6F5F2",
+        "paper": "#FDFDFB",
         "card": "#FFFFFF",
         "sunk": "#EDECE8",
-        "ink": "#1D1D1F",
-        "grey": "#646469",
-        "hair": "#DAD9D5",
-        "accent": "#4A3FE0",
+        "ink": "#0E0E10",
+        "grey": "#71716E",
+        "hair": "#E4E3DE",
+        "accent": "#D6000B",
+        "loop": "#FF000D",
         "good": "#13804B",
         "blue": "#0B7296",
         "group": "#ECEAE5",
         "edge": "#CBC8C0",
-        "shade": "#1D1D1F",
+        "shade": "#0E0E10",
     },
     "dark": {
-        "paper": "#000000",
-        "card": "#1C1C1E",
+        "paper": "#0E0E10",
+        "card": "#1C1C1F",
         "sunk": "#111113",
-        "ink": "#F5F5F7",
-        "grey": "#A1A1A6",
+        "ink": "#F5F5F3",
+        "grey": "#A0A09C",
         "hair": "#38383A",
-        "accent": "#A8A1FF",
+        "accent": "#FF6B73",
+        "loop": "#FF6B73",
         "good": "#4FBF82",
         "blue": "#5BB8D8",
-        "group": "#1C1C1E",
+        "group": "#1C1C1F",
         "edge": "#0A0A0B",
         "shade": "#000000",
     },
@@ -101,9 +104,17 @@ def icon(kind: str, x: float, y: float, colour: str) -> str:
 MARK = Path(__file__).resolve().parents[1] / "src" / "loopcaptain" / "board" / "static" / "mark.svg"
 
 
-def mark(x: float, y: float, size: float) -> str:
-    """The logo, from its one source file, placed and scaled."""
+#: The mark's dark form, a media query in its source; a picture fixes it to its own theme instead.
+DARK_FORM = re.compile(r"@media \(prefers-color-scheme: dark\) \{(?P<rules>.*?)\}\s*(?=</style>)", re.S)
+
+
+def mark(x: float, y: float, size: float, theme: str) -> str:
+    """The logo, from its one source file, placed, scaled and in the given theme's colours.
+
+    A picture is shown for one scheme already, so the mark must not switch with the viewer's."""
     inner = MARK.read_text(encoding="utf-8").split(">", 1)[1].rsplit("</svg>", 1)[0]
+    inner = DARK_FORM.sub(lambda found: found["rules"] if theme == "dark" else "", inner)
+    inner = "\n".join(line.rstrip() for line in inner.splitlines())
     return f'<g transform="translate({x} {y}) scale({size / 64})">{inner}</g>'
 
 
@@ -134,9 +145,9 @@ def banner(theme: str) -> str:
   <title>Loopcaptain</title>
   <rect width="1200" height="340" fill="{t["paper"]}"/>
   <rect y="339" width="1200" height="1" fill="{t["hair"]}"/>
-  {mark(66, 72, 84)}
+  {mark(66, 72, 84, theme)}
   <g font-family="{FONT}">
-    {text(172, 141, "Loopcaptain", 84, t["ink"], 700, 'letter-spacing="-3.4"')}
+    {text(172, 141, f'L<tspan fill="{t["loop"]}">oo</tspan>pcaptain', 84, t["ink"], 700, 'letter-spacing="-3.4"')}
     {text(68, 208, "Monitor and steer your agent loops", 22, t["ink"], 600, 'letter-spacing="-0.4"')}
     {text(68, 242, "One board for every loop on your machine: where it stands, what it found,", 16.5, t["grey"])}
     {text(68, 267, "what it cost and what waits for you. An open protocol lets any loop report.", 16.5, t["grey"])}
@@ -166,9 +177,9 @@ def hero(theme: str) -> str:
         plate(40, 64, 300, 118, t, t["card"]),
         icon("script", 58, 82, ink),
         text(94, 100, "A loop with a script", 16, ink, 600),
-        text(58, 130, "Pastes the helper from LOOPS.md,", 13, grey),
-        text(58, 149, "50 lines, standard library. One call", 13, grey),
-        text(58, 168, "per step: emit(loop, event, fields).", 13, grey),
+        text(58, 130, "Pastes the helper from LOOPS.md:", 13, grey),
+        text(58, 149, "under 110 lines, standard library,", 13, grey),
+        text(58, 168, "one emit(loop, event, fields) a step.", 13, grey),
         plate(40, 204, 300, 118, t, t["card"]),
         icon("agent", 58, 222, ink),
         text(94, 240, "A loop an agent session drives", 16, ink, 600),
@@ -524,81 +535,320 @@ def trust_picture(theme: str) -> str:
     return picture("Who may do what", label, height, body, t)
 
 
+#: A row of steps: (name, lines under it, look), read left to right. The look is `mono` for a file
+#: or a command, `plain` for anything else; `key` and `key-plain` mark the step that carries the logic.
+Step = tuple[str, tuple[str, ...], str]
+BAND_LEFT = 40
+BAND_GAP = 22
+
+
+def band(y: int, title: str, steps: list[Step], t: dict[str, str], tile_w: int = 196) -> list[str]:
+    """A lifted band with a row of tiles, an arrow from each to the next."""
+    tile_h = band_tile_height(max(len(under) for _, under, _ in steps))
+    out = [
+        plate(BAND_LEFT, y, band_width(len(steps), tile_w), band_height(steps), t),
+        text(BAND_LEFT + 18, y + 26, title, 11, t["grey"], 600, 'letter-spacing="1.4"'),
+    ]
+    for col, (name, under, look) in enumerate(steps):
+        x, ty = tile_x(col, tile_w), y + GROUP_HEAD
+        stroke, width = (t["accent"], 2) if look.startswith("key") else (t["hair"], 1.2)
+        out.append(
+            f'<rect x="{x}" y="{ty}" width="{tile_w}" height="{tile_h}" rx="12" fill="{t["card"]}" '
+            f'stroke="{stroke}" stroke-width="{width}"/>'
+        )
+        family = FONT if look.endswith("plain") else MONO
+        out.append(
+            f'<text x="{x + 14}" y="{ty + 25}" font-size="13.5" font-weight="600" fill="{t["ink"]}" '
+            f'font-family="{family}">{name}</text>'
+        )
+        out += [text(x + 14, ty + 47 + 17 * n, line, 12.5, t["grey"]) for n, line in enumerate(under)]
+        if col:
+            out.append(arrow(f"M {x - BAND_GAP + 2} {ty + tile_h // 2} H {x - 4}", t["grey"], "tip"))
+    return out
+
+
+def band_tile_height(lines: int) -> int:
+    return 50 + 17 * lines
+
+
+def band_height(steps: list[Step]) -> int:
+    return GROUP_HEAD + band_tile_height(max(len(lines) for _, lines, _ in steps)) + 14
+
+
+def band_width(tiles: int, tile_w: int) -> int:
+    return tiles * tile_w + (tiles - 1) * BAND_GAP + 44
+
+
+def tile_x(col: int, tile_w: int) -> int:
+    return BAND_LEFT + 22 + col * (tile_w + BAND_GAP)
+
+
+def turn(
+    from_col: int, to_col: int, top: int, low: int, label: str, t: dict[str, str], tile_w: int = 196
+) -> list[str]:
+    """The arrow from a tile of the upper band down onto the lower band, above a tile, with its words."""
+    start, end = tile_x(from_col, tile_w) + tile_w // 2, tile_x(to_col, tile_w) + tile_w // 2
+    bend = low - 38
+    return [
+        arrow(f"M {start} {top + LIFT} V {bend} H {end} V {low - 5}", t["grey"], "tip"),
+        text((start + end) // 2, bend - 9, label, 12.5, t["grey"], 400, 'text-anchor="middle"'),
+    ]
+
+
 def request_picture(theme: str) -> str:
     """How one page comes about: two rows of five steps, read left to right."""
     t = THEMES[theme]
-    grey = t["grey"]
-    first = [
+    first: list[Step] = [
         ("GET /loop/...", ("a request for", "one loop's page"), "plain"),
-        ("board/app.py", ("the host guard,", "then the route"), "mono"),
+        ("board/app.py", ("the host guard:", "else 400"), "mono"),
+        ("board/access.py", ("the session cookie:", "else the locked page, 401"), "mono"),
         ("board/discover.py", ("find_loop: only", "watched repositories"), "mono"),
         ("protocol/store.py", ("reads the loop's files;", "a bad line is a Problem"), "mono"),
-        ("protocol/models.py", ("validates", "each line"), "mono"),
     ]
-    second = [
+    second: list[Step] = [
+        ("protocol/models.py", ("validates", "each line"), "mono"),
         ("board/steer.py", ("is the process the", "board started alive?"), "mono"),
         ("protocol/state.py", ("fold(): rounds, runs,", "findings, status"), "key"),
         ("board/graph.py", ("layout(): columns,", "rows, curves"), "mono"),
-        ("templates/loop.html", ("with style.css", "and board.js"), "mono"),
-        ("HTML", ("under a content policy", "without inline script"), "plain"),
+        ("templates/loop.html", ("HTML under a content", "policy, no inline script"), "mono"),
     ]
-    left, tile_w, gap, tile_h = 40, 196, 22, 84
-    band_w = 5 * tile_w + 4 * gap + 44
-    band_h = GROUP_HEAD + tile_h + 14
-    top, low = 60, 60 + band_h + 70
-    height = low + band_h + LIFT + 92
-
-    def band(y: int, title: str, tiles: list[tuple[str, tuple[str, str], str]]) -> list[str]:
-        out = [
-            plate(left, y, band_w, band_h, t),
-            text(left + 18, y + 26, title, 11, grey, 600, 'letter-spacing="1.4"'),
-        ]
-        for col, (name, lines, look) in enumerate(tiles):
-            x, ty = left + 22 + col * (tile_w + gap), y + GROUP_HEAD
-            stroke, width = (t["accent"], 2) if look == "key" else (t["hair"], 1.2)
-            out.append(
-                f'<rect x="{x}" y="{ty}" width="{tile_w}" height="{tile_h}" rx="12" fill="{t["card"]}" '
-                f'stroke="{stroke}" stroke-width="{width}"/>'
-            )
-            family = FONT if look == "plain" else MONO
-            out.append(
-                f'<text x="{x + 14}" y="{ty + 25}" font-size="13.5" font-weight="600" fill="{t["ink"]}" '
-                f'font-family="{family}">{name}</text>'
-            )
-            out += [text(x + 14, ty + 47 + 17 * n, line, 12.5, grey) for n, line in enumerate(lines)]
-            if col:
-                out.append(arrow(f"M {x - gap + 2} {ty + tile_h // 2} H {x - 4}", grey, "tip"))
-        return out
-
-    fold_x = left + 22 + (tile_w + gap) + tile_w // 2
-    end_x = left + 22 + 4 * (tile_w + gap) + tile_w // 2
-    turn = top + band_h + LIFT + 32
+    top = 60
+    low = top + band_height(first) + 70
+    height = low + band_height(second) + LIFT + 92
     body = [
-        *band(top, "A REQUEST COMES IN: FIND THE LOOP AND READ ITS FILES", first),
-        *band(low, "FOLD, DRAW, ANSWER", second),
-        arrow(f"M {end_x} {top + band_h + LIFT} V {turn} H {fold_x} V {low + GROUP_HEAD - 5}", grey, "tip"),
-        text(
-            (fold_x + end_x) // 2,
-            turn - 9,
-            "the manifest, the events, the inbox",
-            12.5,
-            grey,
-            400,
-            'text-anchor="middle"',
-        ),
+        *band(top, "A REQUEST COMES IN: TWO GATES, THEN FIND AND READ THE LOOP", first, t),
+        *band(low, "VALIDATE, FOLD, DRAW, ANSWER", second, t),
+        *turn(4, 0, top + band_height(first), low, "the manifest, the events, the inbox", t),
         footer(
             height, "Nothing is stored between two requests: the page is the files, read and folded again.", t
         ),
     ]
     label = (
-        "How one page comes about. A request for a loop's page passes the host guard in board/app.py, "
-        "board/discover.py finds the loop among the watched repositories, protocol/store.py reads the "
-        "loop's files and protocol/models.py validates each line. protocol/state.py folds the lines "
-        "into rounds, runs, findings and a status, with board/steer.py saying whether a started "
-        "process is alive; board/graph.py lays out the round, the template renders it, and the answer "
-        "is HTML under a content policy without inline script."
+        "How one page comes about. A request for a loop's page passes the host guard in board/app.py "
+        "and the session cookie of board/access.py, board/discover.py finds the loop among the watched "
+        "repositories, protocol/store.py reads the loop's files and protocol/models.py validates each "
+        "line. protocol/state.py folds the lines into rounds, runs, findings and a status, with "
+        "board/steer.py saying whether a started process is alive; board/graph.py lays out the round, "
+        "and the template renders it as HTML under a content policy without inline script."
     )
     return picture("How one page comes about", label, height, body, t)
+
+
+def entry_picture(theme: str) -> str:
+    """How a browser gets into the board: once through the printed address, then three gates a request."""
+    t = THEMES[theme]
+    once: list[Step] = [
+        ("loopcaptain serve", ("makes a new key at every", "start, kept in memory only"), "mono"),
+        ("/enter?key=…", ("on 127.0.0.1:&lt;port&gt;, the", "address it prints"), "mono"),
+        ("The key", ("checked in constant time;", "a wrong one: 401"), "plain"),
+        (
+            "loopcaptain-&lt;port&gt;",
+            ("a cookie: HttpOnly,", "SameSite=Strict, a random", "value, issued once"),
+            "mono",
+        ),
+        ("303 to the page", ("the address without", "the key in it"), "plain"),
+    ]
+    gates: list[Step] = [
+        ("Any later request", ("a page, the pulse, a file;", "or a form that steers"), "plain"),
+        ("1  Host", ("127.0.0.1:&lt;port&gt; or", "localhost:&lt;port&gt;, else 400"), "plain"),
+        ("2  Cookie", ("the one this start set,", "else the locked page, 401"), "plain"),
+        ("3  Form token", ("on a POST: this process's", "token, else nothing is sent"), "plain"),
+        ("The route", ("reads the loop's files,", "or steers it"), "key-plain"),
+    ]
+    top = 60
+    low = top + band_height(once) + 70
+    open_y = low + band_height(gates) + LIFT + 34
+    height = open_y + 92
+    body = [
+        *band(top, "ONCE PER START: THE PRINTED ADDRESS LETS A BROWSER IN", once, t),
+        *band(low, "EVERY REQUEST AFTER: THREE GATES, IN ORDER", gates, t),
+        *turn(4, 0, top + band_height(once), low, "the browser sends the cookie with every request", t),
+        text(
+            BAND_LEFT,
+            open_y,
+            "Open without the cookie: /enter itself and /static/, the stylesheet, the script and the font.",
+            13,
+            t["grey"],
+        ),
+        footer(
+            height,
+            "A restart makes a new key: an address or a cookie from an earlier start is refused.",
+            t,
+        ),
+    ]
+    label = (
+        "How a browser gets into the board. loopcaptain serve makes a new key at every start, keeps it "
+        "in memory only, and prints the address 127.0.0.1, its port, /enter with the key. Opening it "
+        "checks the key in constant time, sets the cookie loopcaptain-port, HttpOnly and "
+        "SameSite=Strict, holding a random value of its own, issued to the first browser only, and leads "
+        "on to the page; a later use of the address is refused. "
+        "Every request after passes three gates in order: the host must be this server's, the cookie "
+        "the one this start set, else the locked page with 401, and a form that steers must carry this "
+        "process's token. Only /enter and the static files are open without the cookie."
+    )
+    return picture("How a browser gets into the board", label, height, body, t)
+
+
+def steer_picture(theme: str) -> str:
+    """How steering reaches a loop: a signed line in its inbox, and the one command it declared."""
+    t = THEMES[theme]
+    wide = 252
+    answer: list[Step] = [
+        ("Answer or Stop", ("a form on the loop's page,", "past the three gates"), "plain"),
+        (
+            "Signed for that loop",
+            ("with the loop's own key, made", "from the board's secret in", "~/.config/loopcaptain/"),
+            "plain",
+        ),
+        (
+            "inbox.jsonl",
+            ("one line appended; it names", "its loop, and loop_sig is an", "HMAC over the rest"),
+            "mono",
+        ),
+        (
+            "The loop's helper",
+            ("checks loop_sig with the key", "of its own folder and acts", "only on signed is True"),
+            "key-plain",
+        ),
+    ]
+    start: list[Step] = [
+        ("Start", ("the first start of a command", "in a repository needs a tick"), "plain"),
+        ("commands.start", ("from the loop's loop.json,", "split, run without a shell"), "mono"),
+        (
+            "A minimal environment",
+            ("PATH, HOME, LANG, TERM, and", "LOOPCAPTAIN_INBOX_KEY:", "where the keys are, no key"),
+            "plain",
+        ),
+        ("~/.local/state/loopcaptain", ("the tick, the pid, the log,", "readable by this user only"), "mono"),
+    ]
+    top = 60
+    low = top + band_height(answer) + 40
+    height = low + band_height(start) + LIFT + 92
+    body = [
+        *band(top, "AN ANSWER OR A STOP: ONE SIGNED LINE IN THE LOOP'S INBOX", answer, t, wide),
+        *band(low, "START: THE ONE COMMAND THE LOOP DECLARED", start, t, wide),
+        footer(
+            height,
+            "A line the board did not sign, or signed for another loop, reaches the loop as signed False.",
+            t,
+        ),
+    ]
+    label = (
+        "How steering reaches a loop. An answer or a stop, sent from the loop's page past the three "
+        "gates, is appended to the loop's inbox.jsonl as one line that names its loop, signed with an "
+        "HMAC, loop_sig, under that loop's own key, which the board makes from its secret in "
+        "~/.config/loopcaptain. The loop's helper checks the signature with the key of its own "
+        "folder and acts only on signed is True. "
+        "Start runs commands.start from the loop's loop.json, after a tick the first time, split into "
+        "arguments without a shell, with only PATH, HOME, LANG, TERM and the place of the key folder "
+        "in its environment; the tick, the pid and the log are kept in ~/.local/state/loopcaptain."
+    )
+    return picture("How steering reaches a loop", label, height, body, t)
+
+
+def key_file(x: int, y: int, name: str, what: str, t: dict[str, str]) -> list[str]:
+    return [
+        card(x, y, 264, 52, t),
+        icon("file", x + 10, y + 14, t["accent"]),
+        f'<text x="{x + 42}" y="{y + 23}" font-size="13.5" font-weight="600" fill="{t["ink"]}" '
+        f'font-family="{MONO}">{name}</text>',
+        text(x + 42, y + 41, what, 12.5, t["grey"]),
+    ]
+
+
+def keys_picture(theme: str) -> str:
+    """Who holds which key: the board and its secret, the key folder, and two loops with a key each."""
+    t = THEMES[theme]
+    ink, grey, accent = t["ink"], t["grey"], t["accent"]
+    height = 552
+    body = [
+        text(40, 44, "THE BOARD, ON THIS MACHINE", 11, grey, 600, 'letter-spacing="1.6"'),
+        text(440, 44, "ITS KEY FOLDER, IN NO REPOSITORY", 11, grey, 600, 'letter-spacing="1.6"'),
+        text(840, 44, "TWO LOOPS, A KEY EACH", 11, grey, 600, 'letter-spacing="1.6"'),
+        # left: the board and its secret
+        plate(40, 64, 320, 320, t, t["card"]),
+        icon("browser", 58, 82, ink),
+        text(94, 100, "Loopcaptain", 16, ink, 600),
+        f'<text x="342" y="100" font-size="12" fill="{grey}" text-anchor="end" font-family="{MONO}">'
+        "127.0.0.1:8484</text>",
+        card(58, 118, 284, 52, t, "sunk"),
+        icon("file", 68, 132, ink),
+        f'<text x="100" y="141" font-size="13.5" font-weight="600" fill="{ink}" font-family="{MONO}">'
+        "board.key</text>",
+        text(100, 159, "its secret; only the board reads it", 12.5, grey),
+        text(58, 204, "1  Makes a key for each loop folder,", 13, grey),
+        text(58, 223, "    from the secret and the folder's place", 13, grey),
+        text(58, 248, "2  Signs every answer, note and stop", 13, grey),
+        text(58, 267, "    with the key of that loop alone", 13, grey),
+        text(58, 292, "3  Reads a line with that loop's key too", 13, grey),
+        f'<rect x="58" y="324" width="284" height="42" rx="6" fill="{ink}"/>',
+        text(74, 350, "Answer · Stop after this round", 13, t["paper"], 600),
+        # middle: the key folder
+        plate(440, 64, 320, 320, t),
+        icon("folder", 458, 82, ink),
+        f'<text x="494" y="100" font-size="13.5" font-weight="600" fill="{ink}" font-family="{MONO}">'
+        "~/.config/loopcaptain/keys/</text>",
+        *key_file(458, 126, "9287e217….key", "the key of loop one's folder", t),
+        *key_file(458, 190, "c05d44a1….key", "the key of loop two's folder", t),
+        text(458, 276, "A file is named by a digest of the place", 13, grey),
+        text(458, 295, "of its loop folder: a loop finds its own,", 13, grey),
+        text(458, 314, "stores none, and is handed none.", 13, grey),
+        text(458, 348, "Readable by you only.", 13, grey),
+        # right: two loops, two sessions
+        plate(840, 64, 320, 128, t, t["card"]),
+        icon("agent", 858, 82, ink),
+        text(894, 100, "Loop one, an agent session", 16, ink, 600),
+        text(858, 130, "inbox_read checks with the key of its", 13, grey),
+        text(858, 149, "own folder: the stop from loop two", 13, grey),
+        text(858, 168, "reads as signed False.", 13, accent, 600),
+        plate(840, 256, 320, 128, t, t["card"]),
+        icon("script", 858, 274, ink),
+        text(894, 292, "Loop two, a script", 16, ink, 600),
+        text(858, 322, "Its helper checks with the key of its", 13, grey),
+        text(858, 341, "own folder: your answer reads as", 13, grey),
+        text(858, 360, "signed True.", 13, ink, 600),
+        # the board makes the keys, each loop reads its own
+        arrow("M 342 144 C 395 144, 400 152, 452 152", grey, "tip"),
+        arrow("M 342 144 C 395 144, 400 216, 452 216", grey, "tip"),
+        text(374, 132, "makes", 12, grey),
+        arrow("M 722 152 C 780 152, 780 128, 834 128", grey, "tip"),
+        arrow("M 722 216 C 790 216, 780 320, 834 320", grey, "tip"),
+        text(764, 118, "reads", 12, grey),
+        text(790, 262, "reads", 12, grey),
+        # your answer, signed for loop two; and what loop two signs for loop one
+        arrow("M 200 392 C 200 462, 1000 462, 1000 394", accent, "tip-red"),
+        text(
+            600,
+            470,
+            "your answer: one line in loop two's inbox.jsonl, loop_sig under loop two's key",
+            12.5,
+            accent,
+            600,
+            'text-anchor="middle"',
+        ),
+        arrow("M 900 254 V 206", accent, "tip-red", dashed=True),
+        text(916, 224, "signs a stop for loop one", 12, accent, 600),
+        text(916, 240, "with the one key it holds", 12, accent, 600),
+        footer(
+            height,
+            "A loop holds the key of its own inbox and no other. A helper pasted from an earlier text "
+            "checks sig, which the board still writes and no longer trusts.",
+            t,
+        ),
+    ]
+    label = (
+        "Who holds which key. On the left, the board on this machine holds board.key, its secret, "
+        "which only the board reads; it makes a key for each loop folder from the secret and the "
+        "folder's place, signs every answer, note and stop with the key of that loop alone, and reads "
+        "a line with that loop's key too. In the middle, its key folder, ~/.config/loopcaptain/keys, "
+        "in no repository: one file per loop, named by a digest of the place of its loop folder, "
+        "readable by you only; a loop finds its own, stores none and is handed none. On the right, "
+        "two loops, each reading its own key file. Your answer is one line in loop two's inbox.jsonl "
+        "with loop_sig under loop two's key, and loop two, a script, reads it as signed True. A stop "
+        "that loop two signs for loop one with the one key it holds reads there, in an agent session "
+        "using inbox_read, as signed False."
+    )
+    return picture("Who holds which key", label, height, body, t)
 
 
 def main() -> int:
@@ -610,6 +860,9 @@ def main() -> int:
             ("parts", parts_picture),
             ("trust", trust_picture),
             ("request", request_picture),
+            ("entry", entry_picture),
+            ("steer", steer_picture),
+            ("keys", keys_picture),
         ):
             path = ASSETS / f"{name}-{theme}.svg"
             path.write_text(draw(theme), encoding="utf-8")

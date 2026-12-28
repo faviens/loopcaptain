@@ -1,3 +1,8 @@
+---
+title: "The board: a local dashboard for agent loops"
+description: "The local dashboard: its pages, where to look first, how to answer, stop and start a loop, and what each status means."
+---
+
 # The board
 
 A local web page, on 127.0.0.1 only, that reads every watched loop's files
@@ -51,9 +56,10 @@ The pictures on this page show invented loops.
 2. **Stop.** Appends a signed `stop`; the loop finishes its round and ends.
    Offered only where the loop may still start a round.
 3. **Start.** Runs the `commands.start` the loop's own `loop.json` names, in
-   its repository, without a shell, with only `PATH`, `HOME`, `LANG`, `TERM` and
-   `LOOPCAPTAIN_INBOX_KEY` from the board's environment. The first start of a command in a
-   repository asks for a tick.
+   its repository, without a shell, with only `PATH`, `HOME`, `LANG` and `TERM` from
+   the board's environment, and `LOOPCAPTAIN_INBOX_KEY` saying where the board's keys
+   are; the loop reads the key of its own folder there and is handed none. The first start of a command for a loop asks for a tick, and the page says when a
+   script the command names changed since the board last started it.
 4. **End the process now.** Only for a process the board started.
 
 ## Statuses

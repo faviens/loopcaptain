@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import types
 from datetime import UTC, datetime
@@ -50,10 +51,31 @@ def test_the_overview_marks_what_waits_what_runs_and_what_is_stuck(repos: list[P
         allowed_hosts=frozenset({HOST}),
     )
 
-    page = TestClient(app, base_url=f"http://{HOST}").get("/?finished=1").text
+    client = TestClient(app, base_url=f"http://{HOST}")
+    client.cookies.set(app.state.session.cookie_name, app.state.session.issue() or "")
+
+    page = client.get("/?finished=1").text
 
     assert 'class="kpi hot"><b>1</b>' in page
-    assert 'class="kpi live"><b>2</b>' in page
-    assert 'class="kpi alarm"><b>2</b>' in page
+    assert 'class="kpi live"><b>3</b>' in page  # running and sleeping are one group
+    assert (
+        'class="kpi alarm" title="stalled, failed or capped, or going round without progress"><b>3</b><span>need a look'
+        in page
+    )
     for status in ("waiting", "running", "stalled", "failed", "sleeping", "done", "capped"):
         assert f'<tr class="is-{status}">' in page, status
+
+
+def test_a_gate_that_says_no_is_sent_as_passed_false_not_as_a_failure(
+    showcase: types.ModuleType, repos: list[Path]
+) -> None:
+    gates = []
+    for show in showcase.SHOWS:
+        events = repos[0].parent / show.repo / ".loops" / show.loop / "events.jsonl"
+        for line in events.read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            if event.get("event") == "step_finished" and event.get("step") == "gate":
+                gates.append(event)
+
+    assert gates and all(gate.get("status", "ok") == "ok" for gate in gates)
+    assert {gate["passed"] for gate in gates} == {True, False}
