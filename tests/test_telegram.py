@@ -144,6 +144,7 @@ def test_an_answer_to_a_question_that_closed_is_refused(
     seat = fake.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
     # Named questions stand side by side: the first is over only once the loop closes it.
     helper.emit("scan", "question_closed", {"question": "price", "reason": "withdrawn"}, scan)
+    time.sleep(0.002)  # an asking is told from the next by its time, to the millisecond
     helper.emit("scan", "question", {"round": 2, "id": "other", "text": "Something else?"}, scan)
 
     fake.press(ME, seat)
