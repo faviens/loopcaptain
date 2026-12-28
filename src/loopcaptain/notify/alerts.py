@@ -142,7 +142,9 @@ def alerts_of(views: list[LoopView]) -> list[Alert]:
 def to_send(alerts: list[Alert], sent: frozenset[str], first_seen: frozenset[str]) -> list[Alert]:
     """The alerts not sent before. Of a loop the channel sees for the first time (`first_seen`, as
     its keys begin: every loop on the channel's first run, later a repository newly watched or a
-    loop unhidden) only the questions open right now are news: that it failed, went silent or
-    ended happened before the channel looked, and counts as told."""
+    loop unhidden) only what waits for the person right now is news: an open question, a step
+    that needs them, a round that ended on `wait`. That it failed, went silent or ended happened
+    before the channel looked, and counts as told."""
+    before = SETTLED | {"stalled"}
     fresh = [alert for alert in alerts if not alert.keys & sent]
-    return [alert for alert in fresh if not (alert.where in first_seen and alert.question is None)]
+    return [alert for alert in fresh if not (alert.where in first_seen and alert.status in before)]

@@ -964,6 +964,52 @@ def test_a_question_open_in_a_repository_watched_later_is_told(
     assert bridge.notify() == 1
 
 
+def test_the_first_run_tells_a_loop_that_waits_for_the_person_without_a_question(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Look at it."}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert [bridge.notify(), bridge.notify()] == [1, 0]
+    assert fake.sent[0]["text"].splitlines()[0] == "Market scan waits for you"
+
+
+NEEDS_PERSON = {"kind": "needs_person", "text": "Log in to the data portal again."}
+
+
+@pytest.mark.parametrize(
+    ("event", "fields", "headline"),
+    [
+        ("round_finished", {"verdict": "wait", "summary": "Look at it."}, "Market scan waits for you"),
+        (
+            "step_finished",
+            {"step": "build", "status": "failed", "error": NEEDS_PERSON},
+            "Market scan needs your answer",
+        ),
+    ],
+    ids=["a round that ended on wait", "a step that needs the person"],
+)
+def test_a_loop_that_waits_for_the_person_in_a_repository_watched_later_is_told(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    event: str,
+    fields: dict[str, Any],
+    headline: str,
+) -> None:
+    watched: list[Path] = []
+    settings = TelegramSettings(chats=frozenset({ME}))
+    bridge = Bridge(Bot(fake), settings, lambda: Config(repos=tuple(watched)), tmp_path / "state")
+    bridge.notify()
+    helper.emit("scan", event, {"round": 2, **fields}, scan)
+
+    watched.append(scan)
+
+    assert [bridge.notify(), bridge.notify()] == [1, 0]
+    assert fake.sent[0]["text"].splitlines()[0] == headline
+
+
 def test_unhiding_a_loop_that_ended_while_hidden_tells_nothing(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:

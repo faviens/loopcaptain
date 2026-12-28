@@ -1050,7 +1050,9 @@ the repository is, not by its key on the board, which changes when a
 second folder of the same name is watched; buttons find their loop the
 same way. News is sent once
 and remembered after the status has passed; the first run tells only
-the questions open then, and so does the first sight of a loop later
+what waits for the person then (an open question, a step that needs
+them, a round that ended on `wait`), not what failed, went silent or
+ended before, and so does the first sight of a loop later
 (a repository newly watched, a loop unhidden). A message Telegram refuses as wrong is tried
 three times with the buttons made for it once, then given up and
 logged, and holds no other back. News that no chat took is not counted
