@@ -1078,6 +1078,69 @@ def test_retries_while_the_service_is_busy_do_not_use_up_the_remembered_buttons(
     assert seat in bridge.memory.buttons and len(bridge.memory.buttons) == 6
 
 
+GONE = [
+    {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"},
+    {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"},
+]
+
+
+@pytest.mark.parametrize("answer", GONE, ids=["blocked", "not found"])
+def test_news_no_chat_could_take_is_sent_once_the_chat_takes_messages_again(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram, answer: dict[str, Any]
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    gone = Refusing(fake, "Market scan", answer)
+    bridge.bot = Bot(gone)
+
+    assert [bridge.notify(), bridge.notify()] == [0, 0]
+    bridge.bot = Bot(fake)  # the person unblocked the bot
+
+    assert [bridge.notify(), bridge.notify()] == [1, 0]
+    assert buttons_of(fake.sent[0]) == buttons_of(gone.tried[0])
+    assert len(bridge.memory.buttons) == 3 and not bridge.memory.drafts
+
+
+def test_news_for_a_chat_that_stays_gone_is_given_up_after_a_day(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.bot = Bot(Refusing(fake, "Market scan", GONE[0]))
+
+    with caplog.at_level("WARNING", logger="loopcaptain.telegram"):
+        bridge.notify()
+        clock.pass_(60 * 23)
+        bridge.notify()
+        assert bridge.memory.drafts and "gave up" not in caplog.text
+        clock.pass_(60 * 2)
+        bridge.notify()
+    bridge.bot = Bot(fake)
+
+    assert "gave up on telling about some-repo/scan" in caplog.text
+    assert not bridge.memory.drafts and not bridge.memory.buttons
+    assert bridge.notify() == 0
+
+
+def test_with_no_chat_on_the_list_nothing_counts_as_told(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    listed = bridge.settings
+    bridge.settings = TelegramSettings()
+
+    assert bridge.notify() == 0
+    bridge.settings = listed
+
+    assert bridge.notify() == 1
+
+
 def test_a_label_the_service_would_refuse_is_cut_or_left_out(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:

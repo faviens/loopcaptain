@@ -174,7 +174,8 @@ telegram:
    and ends in the same signed inbox line. A loop can not be started from
    a chat. Send `/status` for every loop's status.
 4. Each piece of news goes out once; it is tried again while no chat
-   could be reached. The first time it runs, the bridge tells only the
+   could be reached, for a day where you blocked the bot, so it still
+   arrives after you unblock it. The first time it runs, the bridge tells only the
    questions open at that moment, not every loop that failed, went
    silent or ended before; the same holds for a repository you start
    to watch later and for a loop you unhide. A loop that goes silent,

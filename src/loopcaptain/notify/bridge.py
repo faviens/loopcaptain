@@ -15,7 +15,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -63,6 +63,8 @@ MAX_LABEL = 64
 #: How often a message Telegram refuses as wrong is tried before the bridge gives up on it.
 MAX_TRIES = 3
 BACKOFF_S = (5, 15, 60)
+#: How long news is tried while every chat is gone for good (blocked the bot, was deleted).
+GONE_AFTER = timedelta(hours=24)
 STATUS_REPLY_LIMIT = 40
 MOVED_ON = "Not sent: the loop has moved on since that message. Send /status."
 
@@ -104,7 +106,7 @@ class Memory:
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
     #: alert key -> the message not delivered yet: {"rows": its buttons, made once, "tries": how
-    #: often Telegram refused it}
+    #: often Telegram refused it, "since": when every chat was first found gone}
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: alert key of a told question the loop waits for only so long -> {"repo", "loop", "title",
     #: "round", "due", "default"}: when "due" passes unanswered, that is said once
@@ -315,6 +317,8 @@ class Bridge:
 
     def notify(self) -> int:
         """Send every alert not sent before to every allowed chat; return how many went out."""
+        if not self.settings.chats:
+            return 0  # nobody to tell: nothing counts as told, and all of it is news to the first chat
         # As the first page counts them: a loop the person hid, and one that stopped short
         # weeks ago, are no alarm.
         shown, hidden = self.shown_and_hidden()
@@ -346,6 +350,9 @@ class Bridge:
             try:
                 memory = self.deliver(self.memory, alert)
             except TelegramError as problem:
+                if problem.for_good:
+                    self.save(self.unreachable(self.memory, alert, problem))
+                    continue  # no chat is there to take it: not sent, and tried again for a while
                 if not problem.rejected:
                     raise  # nothing gets through just now: all of it is tried again later
                 self.save(self.refused(self.memory, alert, problem))
@@ -437,6 +444,22 @@ class Bridge:
         memory = self.forget_draft(memory, alert.key, buttons_too=True)
         return replace(memory, sent=(*memory.sent, alert.key))
 
+    def unreachable(self, memory: Memory, alert: Alert, problem: TelegramError) -> Memory:
+        """Keep an alert unsent while every chat is gone for good, so it arrives once the person
+        lets the bot in again; past GONE_AFTER it is given up like a refused one, so a chat that
+        never comes back is not tried for ever and holds no buttons."""
+        draft = memory.drafts.get(alert.key, {})
+        try:
+            since = datetime.fromisoformat(str(draft.get("since", "")))
+        except ValueError:
+            since = now()
+        if now() - since < GONE_AFTER:
+            return replace(memory, drafts={**memory.drafts, alert.key: {**draft, "since": since.isoformat()}})
+        about = f"{alert.repo.key}/{alert.loop_id} ({alert.status})"
+        log.warning("gave up on telling about %s, no chat took it for a day: %s", about, problem)
+        memory = self.forget_draft(memory, alert.key, buttons_too=True)
+        return replace(memory, sent=(*memory.sent, alert.key))
+
     def deliver(self, memory: Memory, alert: Alert) -> Memory:
         """Send one alert to every chat. When no chat took it, the error propagates and the alert
         is tried again, with the buttons made for it the first time: a retry mints none. Once one
@@ -450,13 +473,16 @@ class Bridge:
             rows = draft["rows"]
         text = message_text(self.settings, alert)
         failed: TelegramError | None = None
+        gone: TelegramError | None = None
         delivered = 0
         for chat in sorted(self.settings.chats):
             try:
                 message_id = self.bot.send(chat, text, rows)
             except TelegramError as problem:
                 log.warning("one chat did not get it: %s", problem)
-                if not problem.for_good and (failed is None or failed.rejected):
+                if problem.for_good:
+                    gone = problem
+                elif failed is None or failed.rejected:
                     failed = problem  # of several, one that may pass later is the one to report
                 continue
             delivered += 1
@@ -464,8 +490,9 @@ class Bridge:
                 # With or without an id: a question that names none is known by when it was asked.
                 shown = {**place_of(alert), **asking_of(alert.question)}
                 memory = replace(memory, asked={**memory.asked, f"{chat}:{message_id}": shown})
-        if failed is not None and delivered == 0:
-            raise failed
+        unsent = failed or gone
+        if delivered == 0 and unsent is not None:
+            raise unsent
         return memory
 
     def shown_and_hidden(self) -> tuple[list[LoopView], list[LoopView]]:

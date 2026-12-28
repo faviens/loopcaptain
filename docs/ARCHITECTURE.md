@@ -1053,7 +1053,9 @@ and remembered after the status has passed; the first run tells only
 the questions open then, and so does the first sight of a loop later
 (a repository newly watched, a loop unhidden). A message Telegram refuses as wrong is tried
 three times with the buttons made for it once, then given up and
-logged, and holds no other back. An answer goes through
+logged, and holds no other back. News that no chat took is not counted
+as sent: where every chat is gone for good (the bot blocked, the chat
+deleted) it is tried for a day, then given up the same way. An answer goes through
 `board/answer.py`, the code the board's forms use, and becomes a
 signed `reply` or `stop` line, so the bridge process reads the board's
 signing secret. By default a message holds the loop's title and status
