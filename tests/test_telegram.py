@@ -868,3 +868,75 @@ def test_a_question_that_is_not_the_first_can_be_answered_from_its_message(
     [view] = bridge.views()
     assert view.state is not None and [question.id for question in view.state.questions] == ["price"]
     assert bridge.notify() == 0  # the one still open was told already
+
+
+# ---- a question the loop gave no id ----
+
+
+def test_a_reply_to_a_question_without_an_id_is_sent(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "question", {"round": 2, "text": "Who reads it?"}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    assert "Reply to this message to answer." in fake.sent[0]["text"]
+
+    fake.say(ME, "The board of directors", reply_to=fake.next_id)
+    bridge.poll()
+
+    [entry] = store.read_inbox(scan, "scan")[0]
+    assert (entry.kind, entry.text, entry.question) == ("reply", "The board of directors", None)
+    assert fake.sent[-1]["text"] == "Sent. The loop reads it at its next round."
+    assert bridge.notify() == 0
+
+
+def test_the_choices_of_a_question_without_an_id_are_buttons_that_answer_it(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "question", {"round": 2, "text": "Per seat or per site?", "options": OPTIONS}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+
+    fake.press(ME, buttons_of(fake.sent[0])[1])
+    bridge.poll()
+
+    [entry] = store.read_inbox(scan, "scan")[0]
+    assert (entry.text, entry.question, entry.choice) == ("Per site", None, "site")
+
+
+def test_a_reply_to_a_question_without_an_id_waits_while_another_is_shown_first(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    """A reply that names no question answers the one shown first: it must not close the wrong one."""
+    helper.emit("scan", "question", {"round": 2, "text": "Who reads it?"}, scan)
+    time.sleep(0.002)
+    helper.emit("scan", "question", {"round": 2, "id": "price", "text": "Price?", "blocks": True}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    unnamed = next(n + 2 for n, message in enumerate(fake.sent) if "Who reads it?" in message["text"])
+
+    fake.say(ME, "The board of directors", reply_to=unnamed)
+    bridge.poll()
+
+    assert store.read_inbox(scan, "scan") == ([], [])
+    assert fake.sent[-1]["text"] == (
+        "Not sent: the loop shows another question first. Answer that one, then reply here again."
+    )
+
+
+def test_minimal_text_does_not_invite_a_reply(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "question", {"round": 2, "text": "Who reads it?"}, scan)
+    bridge = bridge_for(scan, tmp_path, fake, text="minimal")
+    bridge.notify()
+
+    fake.say(ME, "The board of directors", reply_to=fake.next_id)
+    bridge.poll()
+
+    assert "Reply" not in fake.sent[0]["text"]
+    assert store.read_inbox(scan, "scan") == ([], [])
+    assert fake.sent[-1]["text"] == "Not sent: that message takes no reply. Open the board to answer."
+    fake.say(ME, "hello")
+    bridge.poll()
+    assert fake.sent[-1]["text"] == "Send /status for every loop."

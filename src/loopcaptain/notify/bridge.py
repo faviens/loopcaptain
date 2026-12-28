@@ -177,7 +177,7 @@ class Bridge:
         where = {"repo": alert.repo.key, "loop": alert.loop_id}
         rows: list[list[Json]] = []
         question = alert.question
-        if self.settings.text == "full" and question and question.id:
+        if self.settings.text == "full" and question:
             for option in question.options[:MAX_CHOICES]:
                 label = label_of(option.label, option.id)
                 if not label or not option.id:
@@ -268,7 +268,8 @@ class Bridge:
                     failed = problem  # of several, one that may pass later is the one to report
                 continue
             delivered += 1
-            if alert.question and alert.question.id and self.settings.text == "full":
+            if alert.question and self.settings.text == "full":
+                # With or without an id: a question that names none is known by when it was asked.
                 shown = {"repo": alert.repo.key, "loop": alert.loop_id, **asking_of(alert.question)}
                 memory = replace(memory, asked={**memory.asked, f"{chat}:{message_id}": shown})
         if failed is not None and delivered == 0:
@@ -293,6 +294,8 @@ class Bridge:
         news = action.get("news")
         if news is not None and news not in {alert.key for alert in alerts_of_loop(view)}:
             return "Not sent: the loop has moved on since that message. Send /status."
+        if action.get("do") == "reply" and not action.get("question") and self.shown_later(view, action):
+            return "Not sent: the loop shows another question first. Answer that one, then reply here again."
         try:
             if action.get("do") == "stop":
                 return send_stop(view.repo, view.loop_id, view.state)
@@ -307,6 +310,17 @@ class Bridge:
             )
         except StoreError as problem:
             return str(problem)
+
+    @staticmethod
+    def shown_later(view: LoopView, action: dict[str, str]) -> bool:
+        """Whether the question a message showed, one without an id, is open but not the one shown
+        first. A reply that names no question answers the one shown first, so it has to wait."""
+        state = view.state
+        if state is None or state.question is None:
+            return False
+        asked = action.get("asked", "")
+        still_open = any(not one.id and one.asked.isoformat() == asked for one in state.questions)
+        return still_open and state.question.asked.isoformat() != asked
 
     def status_text(self) -> str:
         every = self.views()
@@ -362,8 +376,13 @@ class Bridge:
             self.bot.send(chat, self.act({**shown, "do": "reply"}, text))
         elif text.startswith("/status"):
             self.bot.send(chat, self.status_text())
-        else:
+        elif replied:
+            # Nothing was invited there: a message without the question's text, or one too old.
+            self.bot.send(chat, "Not sent: that message takes no reply. Open the board to answer.")
+        elif self.settings.text == "full":
             self.bot.send(chat, "Send /status for every loop, or reply to a question's message to answer it.")
+        else:
+            self.bot.send(chat, "Send /status for every loop.")
 
     def poll(self) -> None:
         for update in self.read_updates():
