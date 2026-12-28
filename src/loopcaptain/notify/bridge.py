@@ -642,16 +642,25 @@ class Bridge:
             self.bot.send(chat, "Send /status for every loop.")
 
     def poll(self) -> None:
-        for update in self.read_updates():
+        waiting = self.bot.updates(self.memory.offset)
+        # That call waits up to half a minute, and a chat taken off the list meanwhile is heard
+        # no longer: who is allowed is read again before any update is marked read or handled.
+        # Where it cannot be read, the updates stay with Telegram for the next pass.
+        self.refresh()
+        for update in self.marked_read(waiting):
             try:
                 self.handle(update)
             except Exception as problem:
                 log.warning("one update failed: %s", type(problem).__name__)
 
     def read_updates(self) -> list[Json]:
-        """The next updates, all marked read before any is handled, so a bad one is never read twice."""
+        return self.marked_read(self.bot.updates(self.memory.offset))
+
+    def marked_read(self, waiting: list[Json]) -> list[Json]:
+        """The updates worth handling, all marked read before any is handled, so a bad one is never
+        read twice."""
         updates = []
-        for update in self.bot.updates(self.memory.offset):
+        for update in waiting:
             if not isinstance(update, dict) or not isinstance(update.get("update_id"), int):
                 log.warning("skipped an update without an id")
                 continue

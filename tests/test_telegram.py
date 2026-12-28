@@ -406,6 +406,63 @@ def test_settings_that_cannot_be_read_send_and_accept_nothing_until_they_can(
     assert any("Other loop" in message["text"] for message in fake.sent)
 
 
+class Waiting(FakeTelegram):
+    """A fake whose call for updates takes its time: `meanwhile` happens once while it waits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.meanwhile: Callable[[], None] | None = None
+
+    def __call__(self, method: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if method == "getUpdates" and self.meanwhile is not None:
+            step, self.meanwhile = self.meanwhile, None
+            step()
+        return super().__call__(method, payload, timeout)
+
+
+def test_a_chat_taken_off_the_list_while_the_bridge_waits_for_updates_is_not_heard(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Waiting()
+    config = tmp_path / "config.yaml"
+
+    def take_off_the_list() -> None:
+        config.write_text(f"repos:\n  - {scan}\ntelegram:\n  chats: []\n", encoding="utf-8")
+        slow.press(ME, buttons_of(slow.sent[0])[-1])
+        slow.say(ME, "/status")
+
+    slow.meanwhile = take_off_the_list
+    ask(helper, scan)
+    command_passes(scan, tmp_path, slow, monkeypatch, [])
+
+    assert len(slow.sent) == 1  # the question, while the chat was listed
+    assert store.read_inbox(scan, "scan") == ([], [])
+
+
+def test_settings_that_break_while_the_bridge_waits_for_updates_keep_them_for_later(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Waiting()
+    config = tmp_path / "config.yaml"
+    seen: list[tuple[int, int]] = []
+
+    def break_the_config() -> None:
+        config.write_text("telegram:\n  chats: [not-a-token-either\n", encoding="utf-8")
+        slow.press(ME, buttons_of(slow.sent[0])[-1])
+
+    def mend_the_config() -> None:
+        seen.append((len(slow.sent), len(store.read_inbox(scan, "scan")[0])))
+        config.write_text(f"repos:\n  - {scan}\ntelegram:\n  chats: [{ME}]\n", encoding="utf-8")
+
+    slow.meanwhile = break_the_config
+    ask(helper, scan)
+    command_passes(scan, tmp_path, slow, monkeypatch, [mend_the_config])
+
+    assert seen == [(1, 0)]  # who is allowed was not known: the press was not taken
+    # Mended: the press is taken, late but not lost.
+    assert [entry.kind for entry in store.read_inbox(scan, "scan")[0]] == ["stop"]
+
+
 def test_a_question_that_comes_to_block_is_not_sent_twice(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
