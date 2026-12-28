@@ -236,7 +236,8 @@ def message_text(settings: TelegramSettings, alert: Alert) -> str:
         words = question.text
     elif full and alert.status in ("stalled", "failed"):
         words = alert.state.last_line
-    hint = "\nReply to this message to answer." if full and question and not question.options else ""
+    invited = full and alert.takes_reply and question and not question.options
+    hint = "\nReply to this message to answer." if invited else ""
     default = question.default_text if full and question and question.gives_up else ""
     link = loop_link(settings, alert.repo.key, alert.loop_id)
 
@@ -486,7 +487,7 @@ class Bridge:
                     failed = problem  # of several, one that may pass later is the one to report
                 continue
             delivered += 1
-            if alert.question and self.settings.text == "full":
+            if alert.question and alert.takes_reply and self.settings.text == "full":
                 # With or without an id: a question that names none is known by when it was asked.
                 shown = {**place_of(alert), **asking_of(alert.question)}
                 memory = replace(memory, asked={**memory.asked, f"{chat}:{message_id}": shown})

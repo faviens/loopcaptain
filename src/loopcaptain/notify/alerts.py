@@ -15,7 +15,7 @@ import hashlib
 from dataclasses import dataclass, replace
 
 from loopcaptain.board.discover import LoopView, Repo, git_common_dir
-from loopcaptain.protocol.state import LoopState, OpenQuestion
+from loopcaptain.protocol.state import LoopState, OpenQuestion, needs_person
 
 #: The statuses worth a message, in words for the message.
 ALERT_TEXT: dict[str, str] = {
@@ -51,6 +51,14 @@ class Alert:
     @property
     def keys(self) -> frozenset[str]:
         return frozenset({self.key, self.earlier_key})
+
+    @property
+    def takes_reply(self) -> bool:
+        """Whether a reply in words to this alert's message reaches what it is about. A step that
+        needs the person, told beside open questions, has no asking of its own: a reply that names
+        no question answers the one shown first."""
+        asked = self.question
+        return asked is not None and (not asked.needs_person or asked == self.state.question)
 
     @property
     def headline(self) -> str:
@@ -94,8 +102,10 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
     where, earlier = marks_of(view.repo, view.loop_id)
     last = state.last_round
     round_mark = last.number if last else 0
-    # A step that needs the person is shown as a question without being among the asked ones.
-    open_now = state.questions or ((state.question,) if state.question else ())
+    # A step that needs the person is told like a question without being among the asked ones.
+    # The state shows it only while no question is open; it is news beside open ones too.
+    step = needs_person(state.rounds, [item.entry for item in state.inbox if item.trusted])
+    open_now = (*state.questions, *((step,) if step else ()))
     if open_now and state.status not in SETTLED:
         # One asking is one message, whether the loop then stands still for it or not, and
         # whatever round it has reached since. Each open question has its own, as the loop may

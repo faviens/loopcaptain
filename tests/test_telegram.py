@@ -1287,6 +1287,51 @@ def test_a_reply_to_a_question_without_an_id_waits_while_another_is_shown_first(
     )
 
 
+def test_a_step_that_needs_the_person_is_told_beside_a_question_told_before(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)  # asked in passing; the loop goes on
+    bridge = bridge_for(scan, tmp_path, fake)
+    assert bridge.notify() == 1
+    error = {"kind": "needs_person", "text": "Log in to the data portal again."}
+    helper.emit(
+        "scan", "step_finished", {"round": 2, "step": "build", "status": "failed", "error": error}, scan
+    )
+
+    assert [bridge.notify(), bridge.notify()] == [1, 0]
+
+    lines = fake.sent[1]["text"].splitlines()
+    assert lines[:4] == [
+        "Market scan asks you something",
+        "some-repo · round 2",
+        "",
+        "build: Log in to the data portal again.",
+    ]
+    # A reply in words answers the question shown first, so this message invites none.
+    assert "Reply to this message to answer." not in lines
+    fake.say(ME, "Done", reply_to=fake.next_id)
+    bridge.poll()
+    assert fake.sent[-1]["text"] == "Not sent: that message takes no reply. Open the board to answer."
+    assert store.read_inbox(scan, "scan") == ([], [])
+
+
+def test_a_step_that_needs_the_person_with_no_question_open_is_told_once_and_takes_a_reply(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    error = {"kind": "needs_person", "text": "Log in to the data portal again."}
+    helper.emit(
+        "scan", "step_finished", {"round": 2, "step": "build", "status": "failed", "error": error}, scan
+    )
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert [bridge.notify(), bridge.notify()] == [1, 0]
+
+    assert "Reply to this message to answer." in fake.sent[0]["text"]
+    fake.say(ME, "Done", reply_to=fake.next_id)
+    bridge.poll()
+    assert [entry.text for entry in store.read_inbox(scan, "scan")[0]] == ["Done"]
+
+
 def test_minimal_text_does_not_invite_a_reply(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
