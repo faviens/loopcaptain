@@ -372,6 +372,25 @@ def test_a_named_host_gets_https_addresses_when_the_proxy_does_not_say_the_schem
     assert 'href="http://127.0.0.1:8484/static/style.css' in laptop.get("/").text
 
 
+def test_the_foot_of_a_page_on_a_named_host_does_not_say_only_this_machine(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """Under a named host the page is on another device: the foot says by which name it got there."""
+    laptop, phone = two_doors
+    locked_phone, locked_laptop = phone.get("/").text, laptop.get("/").text
+    phone.get(named_session_of(phone).entry_path)
+    laptop.get(session_of(laptop).entry_path)
+    html = {"accept": "text/html"}
+    reached = f"Answers on its own machine and, through a proxy there, as <code>{NAMED}</code>"
+
+    for page in (locked_phone, phone.get("/").text, phone.get("/loop/no/such", headers=html).text):
+        assert reached in page and "only on this machine" not in page
+    assert f"{reached}, and only to a browser that opened its address." in locked_phone
+    assert "Answers only on this machine, and only to a browser that opened its address." in locked_laptop
+    for page in (laptop.get("/").text, laptop.get("/loop/no/such", headers=html).text):
+        assert "request. Answers only on this machine. <button" in page and NAMED not in page
+
+
 def test_the_security_text_says_what_a_device_on_a_named_host_can_do() -> None:
     text = " ".join((Path(__file__).resolve().parents[1] / "SECURITY.md").read_text(encoding="utf-8").split())
 

@@ -177,6 +177,12 @@ def create_app(
         """The session of the host a request names: a named host's own, else the board's."""
         return doors.get(request.headers.get("host", ""), door)
 
+    def named_host(request: Request) -> dict[str, str]:
+        """For every page: the named host a request came in under, or nothing on the board's own address."""
+        host = request.headers.get("host", "")
+        return {"named": host if host in doors else ""}
+
+    templates.context_processors.append(named_host)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     add_error_pages(app, templates)
 
@@ -200,11 +206,7 @@ def create_app(
     def locked(request: Request, spent: bool = False) -> Response:
         """What a browser without the cookie gets, whatever it asked for: where to find the address,
         or, for an address used already, how to get a new one."""
-        host = request.headers.get("host", "")
-        named = host if host in doors else ""
-        return templates.TemplateResponse(
-            request, "locked.html", {"spent": spent, "named": named}, status_code=401
-        )
+        return templates.TemplateResponse(request, "locked.html", {"spent": spent}, status_code=401)
 
     @app.get(ENTER_PATH, name="enter")
     def enter(request: Request, key: str = "", next: str = "/") -> Response:
