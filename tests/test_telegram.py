@@ -528,3 +528,37 @@ def test_a_loop_unreadable_for_a_moment_is_not_sent_again(
 
     assert bridge.notify() == 0
     assert len(fake.sent) == 1
+
+
+# ---- one piece of news, one message ----
+
+
+def test_an_answered_question_does_not_message_again_while_the_loop_still_waits(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    """The round ended on `wait`, so the status stays waiting after the answer: that is no news."""
+    ask(helper, scan)
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Needs a price."}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    seat = fake.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+
+    fake.press(ME, seat)
+    bridge.poll()
+
+    assert bridge.notify() == 0
+    assert [message["text"].splitlines()[0] for message in fake.sent] == [
+        "Market scan needs your answer",
+        "Sent. The loop reads it at its next round.",
+    ]
+
+
+def test_a_round_that_ends_waiting_without_a_question_is_told_once(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Look at it."}, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert bridge.notify() == 1
+    assert bridge.notify() == 0
+    assert fake.sent[0]["text"].splitlines()[0] == "Market scan waits for you"

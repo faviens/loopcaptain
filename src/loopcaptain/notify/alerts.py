@@ -1,7 +1,9 @@
 """Which loops need telling about, from the status the board already derives.
 
-An alert has a key that changes only when there is something new to say: a new question, a
-new round that failed, a loop that stalled again. A channel sends each key once.
+An alert has a key that changes only when there is something new to say: a new asking of a
+question, a new round that failed or went silent. A question's key names the asking alone, not
+the round or the status, so a status that changes or stays around it is no news. A channel sends
+each key once.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from loopcaptain.protocol.state import LoopState, OpenQuestion
 #: The statuses worth a message, in words for the message.
 ALERT_TEXT: dict[str, str] = {
     "waiting": "needs your answer",
+    "waits": "waits for you",
     "asks": "asks you something",
     "failed": "failed",
     "stalled": "has gone silent",
@@ -54,19 +57,33 @@ def question_mark(question: OpenQuestion | None) -> str:
     return f"{name}@{question.asked.isoformat()}"
 
 
+def heard_since_round_began(state: LoopState) -> bool:
+    """Whether the person has replied since the last round began: a loop that then still waits has
+    their word and is no news."""
+    began = state.last_round.started if state.last_round else None
+    return any(
+        item.trusted and item.entry.kind == "reply" and (began is None or item.entry.ts >= began)
+        for item in state.inbox
+    )
+
+
 def alert_of(view: LoopView) -> Alert | None:
     state = view.state
     if state is None:
         return None
-    kind = "asks" if state.question is not None and state.status not in ASKING | SETTLED else state.status
-    if kind not in ALERT_TEXT:
-        return None
+    where = f"{view.repo.key}/{view.loop_id}"
     last = state.last_round
     round_mark = last.number if last else 0
-    mark = question_mark(state.question) if kind in ASKING else "-"
-    # One question is one message, whether the loop then stands still for it or not.
-    key = f"{view.repo.key}/{view.loop_id}:{'question' if kind in ASKING else kind}:{round_mark}:{mark}"
-    return Alert(view.repo, view.loop_id, view.title, kind, key, state)
+    if state.question is not None and state.status not in SETTLED:
+        # One asking is one message, whether the loop then stands still for it or not, and
+        # whatever round it has reached since.
+        kind = "waiting" if state.status == "waiting" else "asks"
+        key = f"{where}:question:{question_mark(state.question)}"
+        return Alert(view.repo, view.loop_id, view.title, kind, key, state)
+    kind = "waits" if state.status == "waiting" else state.status
+    if kind not in ALERT_TEXT or (kind == "waits" and heard_since_round_began(state)):
+        return None
+    return Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}", state)
 
 
 def alerts_of(views: list[LoopView]) -> list[Alert]:
