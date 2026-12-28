@@ -1433,6 +1433,34 @@ def test_a_label_the_service_would_refuse_is_cut_or_left_out(
     )
 
 
+@pytest.mark.parametrize(
+    ("choices", "said"),
+    [(8, None), (9, "1 more choice is on the board."), (11, "3 more choices are on the board.")],
+)
+def test_a_question_with_more_choices_than_buttons_says_how_many_are_left_out(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram, choices: int, said: str | None
+) -> None:
+    options = [{"id": f"c{number}", "label": f"Choice {number}"} for number in range(1, choices + 1)]
+    helper.emit("scan", "question", {"round": 2, "id": "which", "text": "Which?", "options": options}, scan)
+    bridge_for(scan, tmp_path, fake).notify()
+
+    labels = [row[0]["text"] for row in fake.sent[0]["reply_markup"]["inline_keyboard"]]
+    assert labels == [*(f"Choice {number}" for number in range(1, 9)), "Stop after this round"]
+    lines = fake.sent[0]["text"].splitlines()
+    assert lines[3] == "Which?"
+    assert (lines[4] if said else None) == said and "more choice" not in "".join(lines[5:])
+
+
+def test_minimal_text_does_not_count_the_choices_it_leaves_out(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    options = [{"id": f"c{number}", "label": f"Choice {number}"} for number in range(1, 12)]
+    helper.emit("scan", "question", {"round": 2, "id": "which", "text": "Which?", "options": options}, scan)
+    bridge_for(scan, tmp_path, fake, text="minimal").notify()
+
+    assert "choice" not in fake.sent[0]["text"]
+
+
 def test_a_message_is_cut_to_what_the_service_takes_counted_as_it_counts() -> None:
     sent: list[dict[str, Any]] = []
 

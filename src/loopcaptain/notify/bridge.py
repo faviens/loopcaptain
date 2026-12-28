@@ -57,6 +57,7 @@ KEEP = 500
 KEEP_SEEN = 5000
 #: How long `--pair` waits for the code.
 PAIR_WAIT_S = 300
+#: How many of a question's choices become buttons; the message says how many more there are.
 MAX_CHOICES = 8
 #: A button's label is cut to this: Telegram refuses an empty one, and a long one fills the screen.
 MAX_LABEL = 64
@@ -239,6 +240,9 @@ def message_text(settings: TelegramSettings, alert: Alert) -> str:
         words = alert.state.last_line
     invited = full and alert.takes_reply and question and not question.options
     hint = "\nReply to this message to answer." if invited else ""
+    left_out = len(question.options) - MAX_CHOICES if full and question else 0
+    if left_out > 0:
+        hint = f"\n{left_out} more choice{' is' if left_out == 1 else 's are'} on the board."
     default = question.default_text if full and question and question.gives_up else ""
     link = loop_link(settings, alert.repo.key, alert.loop_id)
 

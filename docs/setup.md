@@ -162,8 +162,10 @@ telegram:
 1. `text: minimal`, the default, sends the loop's title, repository,
    round and status, and a button to stop after this round. Telegram can
    read what a bot sends, so the question itself goes only with
-   `text: full`, which adds its text and one button per choice; reply to
-   the message to answer in words. A loop with several open questions
+   `text: full`, which adds its text and a button per choice, up to
+   eight; where a question has more, the message says how many more are
+   on the board. Reply to the message to answer a question without
+   choices in words. A loop with several open questions
    gets a message for each. A question the loop waits for only so long
    names its deadline (in UTC) and, with `text: full`, what the loop
    goes on with; when the time passes unanswered, one more message
