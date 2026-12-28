@@ -7,6 +7,7 @@ import io
 import json
 import os
 import ssl
+import sys
 import time
 import traceback
 import types
@@ -25,7 +26,7 @@ from loopcaptain.board.discover import Config, find_repos
 from loopcaptain.board.steer import Runner
 from loopcaptain.notify.bridge import MAX_LABEL, MAX_TRIES, Bridge
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
-from loopcaptain.notify.telegram import Bot, TelegramError, https_transport
+from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
 from loopcaptain.protocol import store
 from loopcaptain.protocol.store import StoreError
 
@@ -1303,3 +1304,35 @@ def test_the_bridge_logs_no_token_when_every_call_fails(
 
     assert "trying again" in caplog.text and TOKEN not in caplog.text
     assert TOKEN not in (tmp_path / "state" / "telegram.json").read_text(encoding="utf-8")
+
+
+def test_a_started_loop_is_not_handed_the_token(
+    scan: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Start runs a command a repository declares: it gets the board's few variables and no secret."""
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    seen = tmp_path / "seen.txt"
+    manifest = store.read_manifest(scan, "scan")
+    command = (
+        f"{sys.executable} -c \"import os, json; open(r'{seen}', 'w').write(json.dumps(dict(os.environ)))\""
+    )
+    [repo] = find_repos(Config(repos=(scan,)))
+    runner = Runner(tmp_path / "state")
+
+    runner.start(repo, manifest.model_copy(update={"commands": {"start": command}}))
+    runner.children.popitem()[1].wait(timeout=20)
+
+    handed = json.loads(seen.read_text(encoding="utf-8"))
+    assert TOKEN_ENV not in handed and TOKEN not in " ".join(handed.values())
+    assert TOKEN_ENV not in steer.minimal_env()
+
+
+@pytest.mark.parametrize("said", ["wrong", "abc12", "xabc123x", "ABC123", ""])
+def test_a_wrong_pairing_code_from_a_private_chat_is_refused(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, said: str
+) -> None:
+    fake.say(ME, said, sender={"id": ME, "first_name": "Ada"})
+
+    with pytest.raises(StoreError, match="no chat sent the code"):
+        bridge_for(scan, tmp_path, fake).pair("abc123", wait_s=0)
+    assert fake.sent == []
