@@ -1,3 +1,8 @@
+---
+title: "Set up the board for your agent loops"
+description: "Put the repositories that run agent loops on the board, find the loops that already report, and connect the ones that do not."
+---
+
 # Setup
 
 How to set the board up for the loops on your machine: what to watch, how
@@ -10,6 +15,7 @@ loop does not show.
 loopcaptain watch ~/projects --root     # every sub-folder with a .loops/ folder
 loopcaptain watch ~/work/some-repo      # one repository
 loopcaptain unwatch ~/work/some-repo
+loopcaptain hide ~/work/some-repo old-run   # one loop off the first page; unhide brings it back
 ```
 
 The commands edit `~/.config/loopcaptain/config.yaml`; you can edit it by
@@ -56,17 +62,28 @@ with a Copy button, and the line for the agent you pick.
 ## 4. Run the board
 
 ```bash
-loopcaptain serve                   # http://127.0.0.1:8484
+loopcaptain serve                   # prints the address to open, port 8484
 loopcaptain serve --port 9000
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/entry-dark.svg">
+  <img alt="How a browser gets into the board: loopcaptain serve prints an address with a new key; opening it once sets a cookie of its own and leads on to the page; every request after passes the host check, the cookie and, for a form, the token, and only the entry and the static files are open without the cookie." src="assets/entry-light.svg">
+</picture>
+
 1. The board binds to 127.0.0.1 and accepts requests only for that host.
-   It has no login because nothing outside the machine reaches it.
-2. It reads the files again on every request and keeps no database. Stop
+   It has no login: `serve` prints one line with the address to open,
+   the number of repositories it watches and the config it read. Opening
+   that address sets a session cookie in that browser; a browser without
+   it sees a page that says where the address is. The key in the address
+   is new at every start, so after a restart open the new address.
+2. A port that is taken stops `serve` with one line that says so; start
+   it with `--port <other>`.
+3. It reads the files again on every request and keeps no database. Stop
    it whenever you like; nothing is lost.
-3. It runs only while you run it. To keep it up, leave it in a terminal
+4. It runs only while you run it. To keep it up, leave it in a terminal
    or a terminal multiplexer.
-4. Restart it after an upgrade.
+5. Restart it after an upgrade.
 
 ## 5. On your phone
 
@@ -80,16 +97,24 @@ tailscale serve --bg http://127.0.0.1:8484
 loopcaptain serve --host-name <machine>.<tailnet>.ts.net
 ```
 
-1. Open `https://<machine>.<tailnet>.ts.net` on the phone. Only your
-   tailnet's devices reach it; answers, notes and stops work as on the
-   laptop. "Add to Home Screen" keeps it one tap away.
-2. `--host-name` takes a plain name, no scheme, port or wildcard, and
+1. `serve` then prints a second address, the entry under that name:
+   `https://<machine>.<tailnet>.ts.net/enter?key=...`. Open it on the
+   phone; it sets the session cookie there, and answers, notes and stops
+   work as on the laptop. The name without the key shows the page that
+   says where the address is. "Add to Home Screen" keeps the board one
+   tap away while that board runs.
+2. The two printed addresses carry the same key, and it works once: the
+   board lets in the first browser that opens either, the phone or the
+   laptop, not both. The other needs a restart of `serve`, which locks
+   the first.
+3. `--host-name` takes a plain name, no scheme, port or wildcard, and
    may be given more than once. Without it the board refuses the name.
-3. Whoever can reach the name can steer your loops and press Start:
-   share the machine with nobody on the tailnet you would not hand the
-   laptop. Use `tailscale serve`, never `tailscale funnel`, which puts
-   the board on the internet.
-4. A sleeping laptop has no board, on any device.
+4. Only your tailnet's devices reach the name, and each still needs the
+   cookie. The key crosses the tailnet inside the address, so share the
+   machine with nobody there you would not hand the laptop. Use
+   `tailscale serve`, never `tailscale funnel`, which puts the board on
+   the internet.
+5. A sleeping laptop has no board, on any device.
 
 ## 6. Messages on your phone
 
@@ -139,11 +164,36 @@ telegram:
 
 ## 7. The key your answers are signed with
 
-The board signs every line it writes into a loop's `inbox.jsonl` with
-`~/.config/loopcaptain/inbox.key`, made on first use. A loop that reads
-the same key can refuse a stop or an answer the board did not write. A
-loop the board starts gets the key's path as `LOOPCAPTAIN_INBOX_KEY`; a
-loop you start yourself finds it in the default place.
+The board signs every line it writes into a loop's `inbox.jsonl` with a
+key of that loop alone. The keys are files in the board's config folder,
+never in a repository:
+
+| File in `~/.config/loopcaptain/` | Holds | Read by |
+|---|---|---|
+| `board.key` | the secret every loop's key is made from, made when `serve` first starts | the board only |
+| `keys/<name>.key` | the key of one loop folder; `<name>` is a digest of the folder's place | that loop, and the board |
+| `keys/<name>.earlier` | the marks of the lines that loop's inbox held under the earlier key when its key was first made; nothing is added later | the board |
+| `inbox.key` | the one key of earlier versions, still used for `sig` | a loop with a helper pasted before each loop had a key |
+
+A loop stores no key. Its helper works out the name of its own file from
+the place of its `.loops/<loop-id>/` folder and reads that file, so it
+can refuse a stop or an answer the board did not write, and it cannot
+sign for any other loop. The board writes a loop's file when it first
+sees the loop, and before it starts it. A loop the board starts gets
+`LOOPCAPTAIN_INBOX_KEY`, which says where the folder is and holds no key;
+a loop you start yourself finds the default place. Moving a repository
+gives its loops new keys: answers sent before the move then read as not
+from the board.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/keys-dark.svg">
+  <img alt="Who holds which key: the board makes a key for each loop folder from its secret and puts each in a file of its own; an answer for loop two is signed with loop two's key and taken; a stop that loop two signs for loop one with the one key it holds reads there as signed False." src="assets/keys-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/steer-dark.svg">
+  <img alt="How steering reaches a loop: an answer or a stop is appended to the loop's inbox.jsonl as a line signed with that loop's own key, which the loop's helper checks before it acts; Start runs the loop's own commands.start without a shell, with a minimal environment that says where the keys are, and keeps its records in the state folder." src="assets/steer-light.svg">
+</picture>
 
 ## When a loop does not show
 
@@ -154,4 +204,4 @@ loop you start yourself finds it in the default place.
 | `stalled` | a round is open and no line arrived for 45 minutes | the loop's own log; a loop that sleeps says so with `next_at` |
 | Start is not offered | the loop declares no `commands.start` | its `loop.json` |
 | Your answer is not taken | the loop does not read its inbox, or refuses an unsigned line | `loopcaptain doctor <repository> <loop-id>` |
-| The port is taken | another board, or another program on 8484 | `loopcaptain serve --port <other>` |
+| `serve` says the port cannot be used | another board, or another program on that port | `loopcaptain serve --port <other>` |

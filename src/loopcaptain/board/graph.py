@@ -6,18 +6,28 @@ and a row within it, and every edge is one curve.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from loopcaptain.protocol.models import Manifest
 from loopcaptain.protocol.state import RoundState
 
-NODE_W = 148
+NODE_W = 164
 NODE_H = 46
 GAP_X = 44
 GAP_Y = 14
 PAD = 14
+#: An error that says a limit stopped the step (a budget, a usage or rate limit, a turn cap), not
+#: that the step's work went wrong: the kind `limit`, or for a loop that does not send it yet, the
+#: words of its error.
+LIMIT_WORDS = re.compile(r"budget|usage.?limit|rate.?limit|quota|max.?turns|limit (?:reached|hit)", re.I)
 #: Room under the nodes for the arrow that leads from the last step back to the first.
 RETURN_H = 34
+#: The card a step shows on hover or focus: its width, the least height it needs to say anything,
+#: and the gap to the step it stands beside. In the picture's units, so it scales with the steps.
+CARD_W = 248
+CARD_H = 100
+CARD_GAP = 8
 
 
 @dataclass(frozen=True)
@@ -27,10 +37,17 @@ class Node:
     kind: str
     x: int
     y: int
-    #: pending, running, ok, failed, skipped: the step in the round the picture shows.
+    #: pending, running, ok, no, failed, limit, skipped: the step in the round the picture shows;
+    #: `no` is a gate that ran and did not let the work through, `limit` a step a limit stopped.
     state: str = "pending"
     runs: int = 0
     findings: int = 0
+    #: From loop.json: the step's prompt file (a path inside the repository), what it is for, and
+    #: which agent and model run it, so a node can say what the step does and open its prompt.
+    prompt: str = ""
+    purpose: str = ""
+    backend: str = ""
+    model: str = ""
 
     @property
     def cx(self) -> int:
@@ -42,6 +59,17 @@ class Node:
 
 
 @dataclass(frozen=True)
+class Card:
+    """Where a step's card stands in the picture. `low` hangs it from the bottom of its box."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    low: bool = False
+
+
+@dataclass(frozen=True)
 class Graph:
     nodes: tuple[Node, ...]
     edges: tuple[str, ...]  # SVG path data
@@ -50,6 +78,26 @@ class Graph:
     height: int
     node_w: int = NODE_W
     node_h: int = NODE_H
+
+    def card(self, node: Node) -> Card:
+        """The box of a step's card: beside the step where there is room, never outside the picture.
+
+        Right of the step, else left of it, else as far right as fits. From the step's top down
+        when there is room below, else up to its bottom edge, else the picture's full height."""
+        width = min(CARD_W, self.width)
+        right, left = node.x + NODE_W + CARD_GAP, node.x - CARD_GAP - width
+        if right + width <= self.width:
+            x = right
+        elif left >= 0:
+            x = left
+        else:
+            x = max(0, min(right, self.width - width))
+        below, above = self.height - node.y, node.y + NODE_H
+        if below >= CARD_H:
+            return Card(x, node.y, width, below)
+        if above >= CARD_H:
+            return Card(x, 0, width, above, low=True)
+        return Card(x, 0, width, self.height)
 
 
 def columns(manifest: Manifest) -> dict[str, int]:
@@ -81,8 +129,16 @@ def step_state(round_: RoundState | None, step_id: str) -> tuple[str, int, int]:
     if not runs:
         return "pending", 0, 0
     findings = sum(run.material_open for run in runs)
-    statuses = {run.status for run in runs}
-    for state in ("running", "failed", "ok"):
+    statuses: set[str] = {run.status for run in runs}
+    if any(run.passed is False and run.status == "ok" for run in runs):
+        statuses.add("no")
+    broken = [run for run in runs if run.status == "failed"]
+    if broken and all(
+        run.error and (run.error.kind == "limit" or LIMIT_WORDS.search(run.error.text)) for run in broken
+    ):
+        statuses.discard("failed")
+        statuses.add("limit")
+    for state in ("running", "failed", "limit", "no", "ok"):
         if state in statuses:
             return state, len(runs), findings
     return "skipped", len(runs), findings
@@ -112,6 +168,10 @@ def layout(manifest: Manifest, round_: RoundState | None = None) -> Graph:
                 state=state,
                 runs=runs,
                 findings=findings,
+                prompt=(declared.prompt or "") if declared else "",
+                purpose=declared.purpose if declared else "",
+                backend=(declared.backend or "") if declared else "",
+                model=(declared.model or "") if declared else "",
             )
 
     edges = tuple(curve(nodes[source], nodes[target]) for source, target in manifest.edges())

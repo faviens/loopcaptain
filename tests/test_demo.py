@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,8 @@ def test_the_demo_writes_the_helper_as_the_spec_prints_it_and_a_history_that_val
     state = state_of(repo)
     assert len(state.rounds) == SEEDED_ROUNDS and state.status == "idle"
     assert state.rounds[0].finished is not None and state.rounds[0].finished < now()
+    gates = [run for round_ in state.rounds for run in round_.runs_of("gate")]
+    assert [(gate.status, gate.passed) for gate in gates] == [("ok", False)] * SEEDED_ROUNDS
 
 
 def test_the_example_converges_and_ends_done(tmp_path: Path) -> None:
@@ -57,14 +60,27 @@ def test_the_example_converges_and_ends_done(tmp_path: Path) -> None:
     assert validate_report(repo).problems == []
 
 
+def test_a_start_after_the_goal_was_met_runs_no_further_round(tmp_path: Path) -> None:
+    repo = write_demo(tmp_path / "demo")
+    run_loop(repo, "--rounds", "4")
+    rounds = len(state_of(repo).rounds)
+
+    run_loop(repo, "--rounds", "2")
+
+    state = state_of(repo)
+    assert len(state.rounds) == rounds and state.status == "done"
+    assert state.ended is not None and state.ended.stop_reason == "goal_met"
+    assert validate_report(repo).problems == []
+
+
 def test_a_signed_stop_ends_it_between_rounds_and_a_forged_one_does_not(tmp_path: Path) -> None:
     repo = write_demo(tmp_path / "demo")
-    signing.board_key()  # a board has run on this machine, so the loop can tell its lines apart
+    signing.board_keys()  # a board has run on this machine, so the loop can tell its lines apart
     forged = '{"id": "f1", "ts": "2026-11-15T00:00:00Z", "kind": "stop"}'
     store.append_line(repo / ".loops" / LOOP / "inbox.jsonl", forged)
 
     run_loop(repo, "--rounds", "1")
-    store.append_inbox(repo, LOOP, "stop", key=signing.board_key())
+    store.append_inbox(repo, LOOP, "stop", keys=signing.board_keys())
     run_loop(repo, "--rounds", "1")
 
     state = state_of(repo)
@@ -117,3 +133,38 @@ def test_doctor_does_not_count_an_end_before_the_stop_was_taken(tmp_path: Path) 
 
     assert not checkup.passed and not checkup.taken
     assert any("stays in the inbox" in line for line in checkup.lines())
+
+
+def test_a_stop_sent_during_the_last_round_is_taken_before_the_loop_ends(tmp_path: Path) -> None:
+    repo = write_demo(tmp_path / "demo")
+    keys = signing.board_keys()
+    command = [sys.executable, "loop.py", "--pace", "0.2", "--wait", "0", "--rounds", "1"]
+
+    with subprocess.Popen(command, cwd=repo) as process:
+        while len(state_of(repo).rounds) == SEEDED_ROUNDS:
+            assert process.poll() is None, "the loop ended before its round began"
+            time.sleep(0.05)
+        stop = store.append_inbox(repo, LOOP, "stop", keys=keys)
+        store.append_inbox(repo, LOOP, "reply", "Shorter rows.", keys=keys)
+        process.wait(timeout=60)
+    stopped = state_of(repo)
+    run_loop(repo, "--rounds", "1")
+    after = state_of(repo)
+
+    assert stopped.status == "stopped" and not stopped.stop_requested
+    assert stopped.ended is not None and stopped.rounds[-1].verdict == "continue"
+    assert all(item.read for item in stopped.inbox) and stopped.inbox[0].entry.id == stop.id
+    assert len(after.rounds) == SEEDED_ROUNDS + 2 and after.ended is None and after.status == "done"
+    assert "Shorter rows." in (repo / "work" / "rounds" / f"{SEEDED_ROUNDS + 2}-plan.md").read_text()
+
+
+def test_the_example_does_not_take_a_stop_it_cannot_check(tmp_path: Path, inbox_key: Path) -> None:
+    repo = write_demo(tmp_path / "demo")
+    store.append_inbox(repo, LOOP, "stop")  # no board has run here: no key, so `signed` is None
+
+    run_loop(repo, "--rounds", "1")
+
+    state = state_of(repo)
+    assert not inbox_key.exists()
+    # It ran its one round and ended: its start is used up, not ended by the stop it could not check.
+    assert len(state.rounds) == SEEDED_ROUNDS + 1 and state.ended is None and state.status == "capped"

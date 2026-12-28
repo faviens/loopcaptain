@@ -1,32 +1,47 @@
 """What the person sends a loop, wherever they send it from: the board's forms or a chat.
 
-Both routes end in the same signed line of the loop's `inbox.jsonl`, checked the same way: a
-choice must still be offered, a reply must not be empty or too long, a stop is sent once.
+Both routes end in the same signed line of the loop's `inbox.jsonl`, checked the same way: the
+question must be the one still asked, a choice must still be offered, a reply must not be empty
+or too long, a stop is sent once and only to a loop that may still start a round.
 """
 
 from __future__ import annotations
 
 from loopcaptain.board.discover import Repo
 from loopcaptain.protocol import store
-from loopcaptain.protocol.signing import board_key
+from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.state import LoopState
 from loopcaptain.protocol.store import StoreError
 
 MAX_REPLY_CHARS = 20_000
-SENT_REPLY = "Sent. The loop reads it at its next round."
-SENT_STOP = "Stop sent. The loop ends after its current round."
+#: The statuses where "Stop after this round" means something: the loop may still start a round.
+STOPPABLE = frozenset({"running", "sleeping", "stalled", "waiting", "idle"})
+#: The statuses in which no further round comes by itself: a reply waits for the next start.
+ENDED = frozenset({"done", "failed", "stopped", "capped"})
+#: The statuses in which a round is under way, so a stop is read when that round ends.
+UNDER_WAY = frozenset({"running", "stalled", "waiting"})
 STOP_WAITING = "A stop is already waiting for the loop."
 
 
 def send_reply(
-    repo: Repo, loop_id: str, state: LoopState | None, text: str = "", choice: str = "", question: str = ""
+    repo: Repo,
+    loop_id: str,
+    state: LoopState | None,
+    text: str = "",
+    choice: str = "",
+    question: str = "",
+    asked_at: str = "",
 ) -> str:
-    """Append a reply and say so; raise `StoreError` with the reason when nothing was sent.
+    """Append a signed reply and say so; raise `StoreError` with the reason when nothing was sent.
 
-    `question`, when given, is the id of the question the person saw: a reply to a question that
-    has since closed or been replaced is refused rather than read as an answer to the new one.
+    `asked_at` and `question`, when given, say which asking the person saw, by its time and by
+    its id: a reply to a question that has since closed, been asked again or been replaced is
+    refused rather than read as an answer to the new one.
     """
     asked = state.question if state else None
+    if asked_at and (asked is None or asked.asked.isoformat() != asked_at):
+        # Drawn for another asking: the loop has asked again, or something else, since.
+        raise StoreError("Nothing was sent: the loop no longer asks the question this answered.")
     if question and (asked is None or asked.id != question):
         raise StoreError("Nothing was sent: that question is no longer open.")
     picked = next((option for option in asked.options if option.id == choice), None) if asked else None
@@ -45,16 +60,26 @@ def send_reply(
         "reply",
         message,
         round_,
-        key=board_key(),
+        keys=board_keys(),
         question=asked.id if asked else None,
         choice=picked.id if picked else None,
     )
-    return SENT_REPLY
+    status = state.status if state else ""
+    when = f"when it is started again: it is {status} now" if status in ENDED else "at its next round"
+    return f"Sent. The loop reads it {when}."
 
 
 def send_stop(repo: Repo, loop_id: str, state: LoopState | None) -> str:
-    """Append a stop unless one is already waiting; say which."""
+    """Append a signed stop and say so, or say that one is waiting already; raise `StoreError`
+    when none was sent: the loop starts no further round by itself, or the line cannot be written."""
     if state and state.stop_requested:
         return STOP_WAITING
-    store.append_inbox(repo.path, loop_id, "stop", key=board_key())
-    return SENT_STOP
+    if state and state.status not in STOPPABLE:
+        # Nothing would read it now, and the next start would read it and end at once.
+        raise StoreError(
+            f"No stop was sent: this loop is {state.status} and starts no further round by itself."
+        )
+    store.append_inbox(repo.path, loop_id, "stop", keys=board_keys())
+    under_way = state is not None and state.status in UNDER_WAY
+    then = "ends after its current round" if under_way else "reads it at its next start and runs no round"
+    return f"Stop sent. The loop {then}."

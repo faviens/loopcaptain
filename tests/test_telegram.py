@@ -141,6 +141,8 @@ def test_an_answer_to_a_question_that_closed_is_refused(
     bridge = bridge_for(scan, tmp_path, fake)
     bridge.notify()
     seat = fake.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    # Named questions stand side by side: the first is over only once the loop closes it.
+    helper.emit("scan", "question_closed", {"question": "price", "reason": "withdrawn"}, scan)
     helper.emit("scan", "question", {"round": 2, "id": "other", "text": "Something else?"}, scan)
 
     fake.press(ME, seat)
@@ -457,6 +459,7 @@ def test_presses_are_handled_while_sending_fails(
             return {"ok": False, "description": "Too Many Requests"}
         return fake(method, payload, timeout)
 
+    helper.emit("scan", "question_closed", {"question": "price", "reason": "withdrawn"}, scan)
     helper.emit(
         "scan", "question", {"round": 3, "id": "again", "text": "Again?"}, scan
     )  # news it cannot send

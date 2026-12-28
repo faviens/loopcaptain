@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import tomllib
 import types
@@ -70,7 +71,59 @@ def test_the_notes_list_what_users_notice_under_headings(release: types.ModuleTy
     assert "keep the table readable" not in text
 
 
+def test_a_note_carries_the_reasons_its_commit_gives(release: types.ModuleType) -> None:
+    """A release note was one subject line; why the change was made stayed in the commit."""
+    body = (
+        "- A reply closed whichever question was asked last,\n  whatever it named.\n"
+        "- Open questions are kept per asking.\n\nNot a bullet.\n- [x] A check box of a pull request.\n"
+    )
+
+    text = release.notes([release.Commit("1234567890", "fix(board): keep every open question", body)])
+
+    assert text == (
+        "## Fixed\n\n- **board**: keep every open question (1234567)\n"
+        "  - A reply closed whichever question was asked last, whatever it named.\n"
+        "  - Open questions are kept per asking."
+    )
+
+
+def test_a_breaking_change_is_in_the_note_however_many_bullets_come_before(release: types.ModuleType) -> None:
+    """A squash merge joins the bullets of several commits; the cap cut the breaking change off."""
+    body = "".join(f"- Reason {n}.\n" for n in range(1, 15))
+    body += "\nBREAKING CHANGE: `loopcaptain mcp` needs the package\ninstalled as `loopcaptain[mcp]`.\n"
+
+    text = release.notes([release.Commit("1234567890", "feat(package)!: make the MCP server an extra", body)])
+
+    assert "  - Reason 12." in text and "Reason 13" not in text
+    assert text.endswith("  - Breaking: `loopcaptain mcp` needs the package installed as `loopcaptain[mcp]`.")
+
+
 def test_the_checkout_carries_no_version_of_its_own() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
     assert project["version"] == "0.0.0", "a release stamps its tag into the wheel; nothing is committed back"
+
+
+def test_a_release_is_built_by_one_named_version_of_the_build_backend() -> None:
+    """The build backend is not in the lock file: unpinned, a release builds with whatever is newest."""
+    build = tomllib.loads((ROOT / "pyproject.toml").read_text())["build-system"]
+
+    assert [re.fullmatch(r"hatchling==\d+\.\d+\.\d+", item) is not None for item in build["requires"]] == [
+        True
+    ]
+
+
+def test_the_source_archive_leaves_out_what_only_the_repository_needs() -> None:
+    """Pictures of the documentation, ledgers, CI files and a local cache made the archive four times larger."""
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    left_out = settings["tool"]["hatch"]["build"]["targets"]["sdist"]["exclude"]
+
+    assert {"/.agent", "/.github", "/.cache", "/docs/assets"} <= set(left_out)
+    assert not {"/src", "/standard", "/scripts", "/tests"} & set(left_out)  # what builds and tests it stays
+
+
+def test_the_package_points_at_the_releases_for_what_changed() -> None:
+    """CHANGELOG.md holds the first version only; every later note is on the releases page."""
+    urls = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["urls"]
+
+    assert urls["Changelog"].endswith("/releases")
