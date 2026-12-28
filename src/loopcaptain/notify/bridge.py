@@ -382,10 +382,10 @@ class Bridge:
     def ran_out(self, key: str, kept: dict[str, str], due: datetime) -> bool:
         """Whether the question was still open when its time ran out: read as of that moment, an
         answered or closed one is gone, and one nobody answered is still there, whatever the
-        loop or the person wrote after."""
+        loop or the person wrote after. A loop that had ended by then goes on with nothing."""
         found = self.locate(kept)
         state = load_loop(found[0], kept.get("loop", ""), at=due).state if found else None
-        if found is None or state is None:
+        if found is None or state is None or state.status in SETTLED:
             return False
         marks = marks_of(found[0], kept.get("loop", ""))
         return any(

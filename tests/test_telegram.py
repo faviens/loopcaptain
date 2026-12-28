@@ -1632,6 +1632,36 @@ def test_a_question_that_ran_out_is_said_when_the_loop_has_gone_on_since(
     ]
 
 
+GOES_ON = ("round_finished", {"round": 2, "verdict": "continue", "summary": "On."})
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        [("round_finished", {"round": 2, "verdict": "done", "summary": "Over."})],
+        [("round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."})],
+        [GOES_ON, ("loop_stopped", {"stop_reason": "person"})],
+        [GOES_ON, ("loop_stopped", {"stop_reason": "round_cap"})],
+    ],
+    ids=["done", "failed", "stopped", "capped"],
+)
+def test_a_loop_that_ended_before_the_deadline_is_not_said_to_go_on(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock, written: list[tuple[str, dict[str, Any]]]
+) -> None:
+    ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(5)
+    for event, fields in written:
+        clock.write(scan, event, fields)
+
+    clock.pass_(6)
+    bridge.notify()
+
+    assert not [message for message in fake.sent if "no answer came" in message["text"]]
+    assert not bridge.memory.deadlines
+
+
 def test_a_reply_after_the_deadline_does_not_count_as_an_answer_in_time(
     scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
