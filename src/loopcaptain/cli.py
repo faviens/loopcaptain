@@ -211,10 +211,10 @@ def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     sys.stdout.write(f"open {entry_address(port, session)}   ({watched_line()})\n")
     for name, door in named.items():
         # A named host has a key and a cookie of its own, so a phone enters without spending the
-        # laptop's address.
+        # laptop's address. Until someone opens it, the address lets in whoever does.
         sys.stdout.write(
             f"on a device that reaches {name}, open {named_entry_address(name, door)}"
-            "   (works once, on that device)\n"
+            "   (works once: valid until first opened or until the board stops)\n"
         )
     sys.stdout.flush()
     serve(port, session, named)

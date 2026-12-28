@@ -80,6 +80,7 @@ def test_serve_prints_the_address_a_named_host_is_entered_by(
     assert first.startswith(f"open http://127.0.0.1:{port}/enter?key={key} ")
     assert f"box.tail1234.ts.net, open https://box.tail1234.ts.net/enter?key={named_key} " in second
     assert key not in second
+    assert second.endswith("(works once: valid until first opened or until the board stops)")
     phone = TestClient(app, base_url="https://box.tail1234.ts.net", follow_redirects=False)
     laptop = TestClient(app, base_url=f"http://127.0.0.1:{port}", follow_redirects=False)
     assert phone.get("/").status_code == 401
