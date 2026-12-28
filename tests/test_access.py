@@ -331,3 +331,11 @@ def test_the_locked_page_on_a_named_host_points_at_the_line_for_that_name(
 
     assert f"the line that names <code>{NAMED}</code>" in phone.get("/").text
     assert NAMED not in laptop.get("/").text
+
+
+def test_the_security_text_says_what_a_device_on_a_named_host_can_do() -> None:
+    text = " ".join((Path(__file__).resolve().parents[1] / "SECURITY.md").read_text(encoding="utf-8").split())
+
+    assert "press Start, which runs the loop's declared start command on the laptop" in text
+    assert "Never expose it publicly (`tailscale funnel`" in text
+    assert "The key and the cookie of one host are refused on the other" in text
