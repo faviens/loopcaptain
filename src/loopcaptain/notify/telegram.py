@@ -75,6 +75,10 @@ def https_transport(token: str) -> Transport:
             answer = read_error_body(error)
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
             raise TelegramError(f"{method}: {type(error).__name__}") from None
+        if isinstance(answer, dict) and isinstance(answer.get("description"), str):
+            # An error that quotes the address it was asked at quotes the token: a proxy's page,
+            # or a service that echoes the path. The description ends in error texts and logs.
+            answer["description"] = answer["description"].replace(token, "<token>")
         return answer
 
     return call

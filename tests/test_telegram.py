@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
+import ssl
 import time
+import traceback
 import types
+import urllib.error
+import urllib.request
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +25,7 @@ from loopcaptain.board.discover import Config, find_repos
 from loopcaptain.board.steer import Runner
 from loopcaptain.notify.bridge import MAX_LABEL, MAX_TRIES, Bridge
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
-from loopcaptain.notify.telegram import Bot, TelegramError
+from loopcaptain.notify.telegram import Bot, TelegramError, https_transport
 from loopcaptain.protocol import store
 from loopcaptain.protocol.store import StoreError
 
@@ -1212,3 +1219,87 @@ def test_the_questions_page_does_not_say_nothing_ever_leaves() -> None:
 
     assert "Not unless you turn that on." in text
     assert "The one thing that sends is `loopcaptain telegram`" in text
+
+
+# ---- the token ----
+
+TOKEN = "123456789:AAH-not-a-real-token_x"
+
+
+def failing_openers() -> list[tuple[str, Any]]:
+    """Ways the real HTTPS call can fail, each with the request's address, token included, in its text."""
+
+    def raising(error: Callable[[str], BaseException]) -> Any:
+        def urlopen(request: urllib.request.Request, timeout: float) -> Any:
+            raise error(request.full_url)
+
+        return urlopen
+
+    def http_error(body: Callable[[str], bytes]) -> Any:
+        def urlopen(request: urllib.request.Request, timeout: float) -> Any:
+            url = request.full_url
+            raise urllib.error.HTTPError(url, 404, f"Not Found: {url}", Message(), io.BytesIO(body(url)))
+
+        return urlopen
+
+    class Answer(io.BytesIO):
+        def __enter__(self) -> Answer:
+            return self
+
+    def not_json(request: urllib.request.Request, timeout: float) -> Any:
+        return Answer(f"<html>{request.full_url}</html>".encode())
+
+    return [
+        ("no network", raising(lambda url: urllib.error.URLError(f"cannot reach {url}"))),
+        ("a broken line", raising(lambda url: http.client.RemoteDisconnected(url))),
+        ("an address refused", raising(lambda url: http.client.InvalidURL(url))),
+        ("a timeout", raising(lambda url: TimeoutError(url))),
+        ("a refused socket", raising(lambda url: ConnectionRefusedError(111, url))),
+        ("a certificate", raising(lambda url: ssl.SSLError(1, url))),
+        ("an error page that is no JSON", http_error(lambda url: f"<html>{url}</html>".encode())),
+        (
+            "an error that quotes the address",
+            http_error(lambda url: json.dumps({"ok": False, "description": f"Not Found: {url}"}).encode()),
+        ),
+        ("an answer that is no JSON", not_json),
+    ]
+
+
+@pytest.mark.parametrize(("name", "urlopen"), failing_openers(), ids=[name for name, _ in failing_openers()])
+def test_no_failure_of_the_real_transport_puts_the_token_in_its_text(
+    name: str, urlopen: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)  # no call leaves this machine
+    bot = Bot(https_transport(TOKEN))
+
+    with caplog.at_level("DEBUG"), pytest.raises(TelegramError) as caught:
+        bot.send(ME, "hello")
+
+    shown = "".join(traceback.format_exception(caught.value))
+    for text in (str(caught.value), repr(caught.value), shown, caplog.text):
+        assert TOKEN not in text and "AAH-not-a-real" not in text, name
+    assert str(caught.value).startswith("sendMessage: ")
+
+
+def test_the_bridge_logs_no_token_when_every_call_fails(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def urlopen(request: urllib.request.Request, timeout: float) -> Any:
+        raise urllib.error.URLError(f"cannot reach {request.full_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("loopcaptain.notify.bridge.time.sleep", lambda seconds: None)
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.bot = Bot(https_transport(TOKEN))
+
+    with caplog.at_level("DEBUG"):
+        bridge.run(rounds=2)
+
+    assert "trying again" in caplog.text and TOKEN not in caplog.text
+    assert TOKEN not in (tmp_path / "state" / "telegram.json").read_text(encoding="utf-8")
