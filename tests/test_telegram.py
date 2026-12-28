@@ -563,8 +563,9 @@ def test_an_answered_question_does_not_message_again_while_the_loop_still_waits(
 def test_a_round_that_ends_waiting_without_a_question_is_told_once(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
-    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Look at it."}, scan)
     bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Look at it."}, scan)
 
     assert bridge.notify() == 1
     assert bridge.notify() == 0
@@ -940,3 +941,29 @@ def test_minimal_text_does_not_invite_a_reply(
     fake.say(ME, "hello")
     bridge.poll()
     assert fake.sent[-1]["text"] == "Send /status for every loop."
+
+
+# ---- the first run ----
+
+
+def test_the_first_run_does_not_tell_what_went_silent_before_it(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram, clock: Clock
+) -> None:
+    clock.pass_(60)  # silent for an hour when the bridge first runs
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert bridge.notify() == 0
+    assert bridge.notify() == 0
+    clock.write(scan, "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."})
+    assert bridge.notify() == 1  # what happens from then on is told
+    assert fake.sent[0]["text"].splitlines()[0] == "Market scan failed"
+
+
+def test_the_first_run_tells_the_questions_open_right_now(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram, clock: Clock
+) -> None:
+    ask(helper, scan)
+    clock.pass_(60)  # the loop went silent with its question open: it waits
+
+    assert bridge_for(scan, tmp_path, fake).notify() == 1
+    assert fake.sent[0]["text"].splitlines()[0] == "Market scan needs your answer"

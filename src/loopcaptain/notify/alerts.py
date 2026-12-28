@@ -25,7 +25,7 @@ ALERT_TEXT: dict[str, str] = {
     "done": "is done",
     "stopped": "stopped",
 }
-#: Statuses that end a loop: the first run of a channel records them without sending.
+#: Statuses that end a loop.
 SETTLED = frozenset({"done", "stopped", "capped", "failed"})
 
 
@@ -103,7 +103,8 @@ def alerts_of(views: list[LoopView]) -> list[Alert]:
 
 
 def to_send(alerts: list[Alert], sent: frozenset[str], first_run: bool) -> list[Alert]:
-    """The alerts not sent before. On a channel's first run, only a loop that waits for an answer is
-    news; a loop that ended last week is not."""
+    """The alerts not sent before. On a channel's first run only the questions open right now are
+    news: a loop that failed, went silent or ended before the channel existed is not, and counts
+    as told."""
     fresh = [alert for alert in alerts if alert.key not in sent]
-    return [alert for alert in fresh if not (first_run and alert.status in SETTLED)]
+    return [alert for alert in fresh if not (first_run and alert.question is None)]

@@ -166,7 +166,9 @@ telegram:
    and ends in the same signed inbox line. A loop can not be started from
    a chat. Send `/status` for every loop's status.
 4. Each piece of news goes out once; it is tried again while no chat
-   could be reached. A loop that goes silent, wakes and goes silent
+   could be reached. The first time it runs, the bridge tells only the
+   questions open at that moment, not every loop that failed, went
+   silent or ended before. A loop that goes silent, wakes and goes silent
    again in one round is told once for that round; what was sent is
    kept in
    `telegram.json` in the board's state folder
