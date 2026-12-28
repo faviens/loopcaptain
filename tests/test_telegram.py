@@ -1122,3 +1122,68 @@ def test_pairing_adds_nothing_without_a_yes_at_the_terminal(
     assert "was not added" in capsys.readouterr().err
     assert load_settings(config).chats == frozenset()
     assert fake.sent == []
+
+
+COMMENTED = """\
+# my board
+roots:
+  - ~/projects   # everything I work on
+telegram:   # the bot
+  text: full
+  chats: [7]   # me
+hidden: []
+"""
+
+
+def test_pairing_keeps_the_comments_and_the_mode_of_the_config(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(COMMENTED, encoding="utf-8")
+    path.chmod(0o600)
+
+    add_chat(path, ME)
+
+    assert path.read_text(encoding="utf-8") == COMMENTED.replace("chats: [7]", f"chats: [7, {ME}]")
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert load_settings(path).chats == frozenset({7, ME})
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("# mine\nrepos: []\n", f"# mine\nrepos: []\ntelegram:\n  chats: [{ME}]\n"),
+        (
+            "telegram:\n    text: full  # all of it\n",
+            f"telegram:\n    chats: [{ME}]\n    text: full  # all of it\n",
+        ),
+        ("telegram:\n  chats: []\n", f"telegram:\n  chats: [{ME}]\n"),
+    ],
+)
+def test_pairing_writes_the_first_chat_where_a_person_would(tmp_path: Path, before: str, after: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(before, encoding="utf-8")
+
+    add_chat(path, ME)
+
+    assert path.read_text(encoding="utf-8") == after
+
+
+def test_pairing_a_list_written_one_chat_a_line_still_adds_the_chat(tmp_path: Path) -> None:
+    """Written anew, without its comments: the edit knows a list on one line only."""
+    path = tmp_path / "config.yaml"
+    path.write_text("telegram:\n  chats:\n    - 7  # me\n  text: full\n", encoding="utf-8")
+    path.chmod(0o640)
+
+    add_chat(path, ME)
+
+    assert load_settings(path) == TelegramSettings(chats=frozenset({7, ME}), text="full")
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_pairing_a_chat_that_is_listed_leaves_the_file_alone(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(COMMENTED, encoding="utf-8")
+    before = path.stat().st_mtime_ns
+
+    add_chat(path, 7)
+
+    assert path.read_text(encoding="utf-8") == COMMENTED and path.stat().st_mtime_ns == before
