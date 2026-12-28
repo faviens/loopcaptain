@@ -97,22 +97,34 @@ tailscale serve --bg http://127.0.0.1:8484
 loopcaptain serve --host-name <machine>.<tailnet>.ts.net
 ```
 
-1. `serve` then prints a second address, the entry under that name:
-   `https://<machine>.<tailnet>.ts.net/enter?key=...`. Open it on the
-   phone; it sets the session cookie there, and answers, notes and stops
-   work as on the laptop. The name without the key shows the page that
-   says where the address is. "Add to Home Screen" keeps the board one
-   tap away while that board runs.
-2. The two printed addresses carry the same key, and it works once: the
-   board lets in the first browser that opens either, the phone or the
-   laptop, not both. The other needs a restart of `serve`, which locks
-   the first.
-3. `--host-name` takes a plain name, no scheme, port or wildcard, and
+1. `serve` then prints a second line in its terminal, the entry under
+   that name with a key of its own:
+   `https://<machine>.<tailnet>.ts.net/enter?key=...`. The board does
+   not send it to the phone; you carry it there: copy it from the
+   terminal into something only your own devices read (a shared
+   clipboard, a note to yourself), or type it. Whoever opens it first
+   on a device that reaches the name is the one let in.
+2. Open it on the phone. It sets the session cookie there, and the
+   phone can then do all the laptop can: read, answer, send a note,
+   stop, and press Start, which runs the loop's start command on the
+   laptop. The name without the key shows only the page that says
+   where the address is.
+3. Each printed address works once and by itself: the first line lets
+   the laptop's browser in, the second the phone's, and neither spends
+   the other. A second phone, or the phone again after its cookie is
+   gone, needs a restart of `serve`, which prints new addresses and
+   locks every browser let in before. "Add to Home Screen" keeps the
+   board one tap away only until then.
+4. `--host-name` takes a plain name, no scheme, port or wildcard, and
    may be given more than once. Without it the board refuses the name.
-4. Only your tailnet's devices reach the name, and each still needs the
-   cookie. The key crosses the tailnet inside the address, so share the
-   machine with nobody there you would not hand the laptop.
-5. A sleeping laptop has no board, on any device.
+5. Keep the name private. Only your tailnet's devices reach it, and
+   each still needs the cookie, but anyone the machine is shared with
+   there can try the address. Do not turn on `tailscale funnel` for
+   the board: that puts it, and the Start button, on the internet.
+6. The entry address expects HTTPS, as `tailscale serve` gives it: the
+   phone's cookie is marked `Secure` and a browser does not keep it
+   over plain HTTP.
+7. A sleeping laptop has no board, on any device.
 
 ## 6. The key your answers are signed with
 
