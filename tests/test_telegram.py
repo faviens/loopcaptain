@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import types
 from pathlib import Path
 from typing import Any
@@ -149,7 +150,7 @@ def test_an_answer_to_a_question_that_closed_is_refused(
     bridge.poll()
 
     assert store.read_inbox(scan, "scan") == ([], [])
-    assert fake.toasts == ["Nothing was sent: that question is no longer open."]
+    assert fake.toasts == ["Nothing was sent: the loop no longer asks the question this answered."]
 
 
 def test_a_stranger_can_neither_press_nor_ask(
@@ -464,6 +465,25 @@ def test_one_chat_failing_does_not_resend_to_the_other(
     assert bridge.notify() == 1
     assert bridge.notify() == 0
     assert len(fake.sent) == 1
+
+
+def test_an_answer_to_an_earlier_asking_of_the_same_question_is_refused(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    """As on the board's form: the button was drawn for an asking the loop has since replaced."""
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    seat = fake.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    time.sleep(0.002)  # an asking is told from the next by its time, to the millisecond
+    ask(helper, scan)
+
+    fake.press(ME, seat)
+    bridge.poll()
+
+    assert store.read_inbox(scan, "scan") == ([], [])
+    assert fake.toasts == ["Nothing was sent: the loop no longer asks the question this answered."]
+    assert bridge.notify() == 1  # the new asking is news, with buttons of its own
 
 
 def test_presses_are_handled_while_sending_fails(

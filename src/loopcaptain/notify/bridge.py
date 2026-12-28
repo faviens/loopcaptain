@@ -25,6 +25,7 @@ from loopcaptain.board.steer import write_private
 from loopcaptain.notify.alerts import SETTLED, Alert, alert_of, alerts_of, to_send
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import Bot, Json, TelegramError
+from loopcaptain.protocol.state import OpenQuestion
 from loopcaptain.protocol.store import StoreError
 
 log = logging.getLogger("loopcaptain.telegram")
@@ -46,7 +47,7 @@ class Memory:
     offset: int = 0
     sent: tuple[str, ...] = ()
     started: bool = False
-    #: button id -> what it does: {"do": "reply"|"stop", "repo", "loop", "question", "choice"}
+    #: button id -> what it does: {"do": "reply"|"stop", "repo", "loop", "question", "asked", "choice"}
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -96,6 +97,12 @@ def write_memory(path: Path, memory: Memory) -> None:
     aside = path.with_suffix(".json.tmp")
     write_private(aside, json.dumps(data, indent=1))
     os.replace(aside, path)
+
+
+def asking_of(question: OpenQuestion) -> dict[str, str]:
+    """Which asking a message showed, by id and by time, as the board's form names it: a loop may
+    ask again under the same id, and an answer to the earlier asking is not one to the later."""
+    return {"question": question.id or "", "asked": question.asked.isoformat()}
 
 
 def loop_link(settings: TelegramSettings, alert: Alert) -> str:
@@ -152,7 +159,7 @@ class Bridge:
         question = alert.question
         if self.settings.text == "full" and question and question.id:
             for option in question.options[:MAX_CHOICES]:
-                action = {**where, "do": "reply", "question": question.id, "choice": option.id}
+                action = {**where, **asking_of(question), "do": "reply", "choice": option.id}
                 memory, pressed = self.button(memory, option.label, action)
                 rows.append([pressed])
         if alert.status not in SETTLED and not alert.state.stop_requested:
@@ -199,7 +206,7 @@ class Bridge:
                 continue
             delivered += 1
             if alert.question and alert.question.id and self.settings.text == "full":
-                shown = {"repo": alert.repo.key, "loop": alert.loop_id, "question": alert.question.id}
+                shown = {"repo": alert.repo.key, "loop": alert.loop_id, **asking_of(alert.question)}
                 memory = replace(memory, asked={**memory.asked, f"{chat}:{message_id}": shown})
         if failed is not None and delivered == 0:
             raise failed
@@ -228,6 +235,7 @@ class Bridge:
                 text,
                 action.get("choice", ""),
                 action.get("question", ""),
+                action.get("asked", ""),
             )
         except StoreError as problem:
             return str(problem)

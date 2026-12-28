@@ -47,9 +47,11 @@ class Alert:
 
 
 def question_mark(question: OpenQuestion | None) -> str:
+    """What tells one asking from another: a question asked again under its id is news again."""
     if question is None:
         return "-"
-    return question.id or hashlib.sha256(question.text.encode()).hexdigest()[:12]
+    name = question.id or hashlib.sha256(question.text.encode()).hexdigest()[:12]
+    return f"{name}@{question.asked.isoformat()}"
 
 
 def alert_of(view: LoopView) -> Alert | None:
