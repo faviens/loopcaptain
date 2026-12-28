@@ -266,6 +266,27 @@ def test_the_command_needs_a_token(
     assert "LOOPCAPTAIN_TELEGRAM_TOKEN" in capsys.readouterr().err
 
 
+def test_the_command_remembers_in_the_boards_state_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Wherever it is started from, it finds what it sent: the folder is the board's, not `.state` here."""
+    from loopcaptain.cli import main
+
+    config = tmp_path / "config.yaml"
+    config.write_text("telegram:\n  chats: [1001]\n", encoding="utf-8")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+    monkeypatch.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "kept"))
+    monkeypatch.setenv("LOOPCAPTAIN_TELEGRAM_TOKEN", "not-a-token")
+    monkeypatch.chdir(tmp_path)
+    started: list[Path] = []
+    monkeypatch.setattr(Bridge, "run", lambda self: started.append(self.path))  # no call goes out
+
+    assert main(["telegram"]) == 0
+
+    assert started == [tmp_path / "kept" / "telegram.json"]
+    assert not (tmp_path / ".state").exists()
+
+
 def test_a_question_that_comes_to_block_is_not_sent_twice(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:

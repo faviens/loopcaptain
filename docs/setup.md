@@ -158,9 +158,9 @@ telegram:
 4. Each piece of news goes out once; it is tried again while no chat
    could be reached, and a loop that stalls a second time in one round
    is news again; what was sent is kept in
-   `telegram.json` in the board's state folder: `.state` in the folder
-   it is started from, or `LOOPCAPTAIN_STATE`. Start it from the same
-   folder each time, or it begins afresh.
+   `telegram.json` in the board's state folder
+   (`~/.local/state/loopcaptain`, or the folder `LOOPCAPTAIN_STATE`
+   names), wherever it is started from.
 
 ## 7. The key your answers are signed with
 

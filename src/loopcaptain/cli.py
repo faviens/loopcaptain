@@ -220,7 +220,7 @@ def run_telegram(args: argparse.Namespace) -> int:
     import secrets
 
     from loopcaptain.board.discover import config_target, load_config
-    from loopcaptain.board.steer import STATE_ENV
+    from loopcaptain.board.steer import state_home
     from loopcaptain.notify.bridge import Bridge
     from loopcaptain.notify.settings import add_chat, load_settings
     from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
@@ -230,9 +230,7 @@ def run_telegram(args: argparse.Namespace) -> int:
         raise StoreError(f"set {TOKEN_ENV} to the token BotFather gave your bot")
     source = load_config().source or config_target()
     settings = load_settings(source)
-    bridge = Bridge(
-        Bot(https_transport(token)), settings, load_config, Path(os.environ.get(STATE_ENV, ".state"))
-    )
+    bridge = Bridge(Bot(https_transport(token)), settings, load_config, state_home())
     if args.pair:
         code = secrets.token_hex(5)
         sys.stdout.write(f"within five minutes, send this to your bot from Telegram: {code}\n")
