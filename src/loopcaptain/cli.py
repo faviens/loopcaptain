@@ -237,7 +237,9 @@ def run_telegram(args: argparse.Namespace) -> int:
         raise StoreError(f"set {TOKEN_ENV} to the token BotFather gave your bot")
     source = load_config().source or config_target()
     settings = load_settings(source)
-    bridge = Bridge(Bot(https_transport(token)), settings, load_config, state_home())
+    bridge = Bridge(
+        Bot(https_transport(token)), settings, load_config, state_home(), reload=lambda: load_settings(source)
+    )
     if args.pair:
         code = secrets.token_hex(5)
         sys.stdout.write(f"within five minutes, send this to your bot from Telegram: {code}\n")

@@ -322,6 +322,90 @@ def test_the_command_remembers_in_the_boards_state_folder(
     assert not (tmp_path / ".state").exists()
 
 
+def command_passes(
+    scan: Path,
+    tmp_path: Path,
+    fake: FakeTelegram,
+    monkeypatch: pytest.MonkeyPatch,
+    between: list[Callable[[], None]],
+) -> Path:
+    """Run `loopcaptain telegram` against the fake for one pass, then one more after each step of
+    `between`; returns the config it reads, which allows the one chat."""
+    from loopcaptain.cli import main
+
+    config = tmp_path / "config.yaml"
+    config.write_text(f"repos:\n  - {scan}\ntelegram:\n  chats: [{ME}]\n", encoding="utf-8")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+    monkeypatch.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("LOOPCAPTAIN_TELEGRAM_TOKEN", "not-a-token")
+    monkeypatch.setattr("loopcaptain.notify.telegram.https_transport", lambda token: fake)
+    monkeypatch.setattr("loopcaptain.notify.bridge.time.sleep", lambda seconds: None)
+    one_pass = Bridge.run
+
+    def passes(bridge: Bridge) -> None:
+        one_pass(bridge, rounds=1)
+        for step in between:
+            step()
+            one_pass(bridge, rounds=1)
+
+    monkeypatch.setattr(Bridge, "run", passes)
+    assert main(["telegram"]) == 0
+    return config
+
+
+def test_a_chat_taken_off_the_list_is_not_heard_from_the_next_pass_on(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "config.yaml"
+
+    def take_off_the_list() -> None:
+        config.write_text(f"repos:\n  - {scan}\ntelegram:\n  chats: []\n", encoding="utf-8")
+        fake.press(ME, buttons_of(fake.sent[0])[-1])
+        fake.say(ME, "/status")
+
+    ask(helper, scan)
+    command_passes(scan, tmp_path, fake, monkeypatch, [take_off_the_list])
+
+    assert len(fake.sent) == 1  # the question, while the chat was listed
+    assert store.read_inbox(scan, "scan") == ([], [])
+
+
+def test_settings_that_cannot_be_read_send_and_accept_nothing_until_they_can(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = tmp_path / "config.yaml"
+    good = f"repos:\n  - {scan}\ntelegram:\n  chats: [{ME}]\n"
+    seen: list[tuple[int, int]] = []
+
+    def break_the_config() -> None:
+        config.write_text("telegram:\n  chats: [not-a-token-either\n", encoding="utf-8")
+        fake.press(ME, buttons_of(fake.sent[0])[-1])
+        second_loop_asks(helper, scan)
+
+    def mend_the_config() -> None:
+        seen.append((len(fake.sent), len(store.read_inbox(scan, "scan")[0])))
+        config.write_text(good, encoding="utf-8")
+
+    ask(helper, scan)
+    with caplog.at_level("WARNING", logger="loopcaptain.telegram"):
+        command_passes(scan, tmp_path, fake, monkeypatch, [break_the_config, mend_the_config])
+
+    assert seen == [(1, 0)]  # the broken pass: no message out, no press taken
+    assert "nothing is sent or accepted" in caplog.text and "not-a-token" not in caplog.text
+    # Mended: the second loop's question goes out and the press is taken, late but not lost.
+    assert [entry.kind for entry in store.read_inbox(scan, "scan")[0]] == ["stop"]
+    assert any("Other loop" in message["text"] for message in fake.sent)
+
+
 def test_a_question_that_comes_to_block_is_not_sent_twice(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
@@ -1351,6 +1435,8 @@ def test_the_security_text_says_what_the_bridge_holds_and_what_minimal_still_car
     assert "the bridge process holds the board's signing key material" in text
     assert "whoever writes those files chooses these words" in text
     assert "nothing is sent off the machine unless `loopcaptain telegram` is run" in text
+    assert "A chat taken off `telegram.chats` is told and heard no longer within one pass" in text
+    assert "While the config cannot be read, the bridge sends and accepts nothing" in text
 
 
 def test_the_questions_page_does_not_say_nothing_ever_leaves() -> None:

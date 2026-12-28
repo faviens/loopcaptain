@@ -133,7 +133,10 @@ reaches a loop:
    board's forms, and nothing from a chat can start a loop. Whoever
    holds that Telegram account, or the bot's token, can answer and
    stop loops; a chat is added only after the person at the terminal
-   has seen who sent the pairing code and typed `yes`.
+   has seen who sent the pairing code and typed `yes`. A chat taken
+   off `telegram.chats` is told and heard no longer within one pass
+   of the bridge, about half a minute, without a restart. While the
+   config cannot be read, the bridge sends and accepts nothing.
    **What the bridge holds:** to sign those lines it reads `board.key`
    and writes the loops' keys, as the board does, so the bridge
    process holds the board's signing key material for as long as it

@@ -246,9 +246,13 @@ class Bridge:
         settings: TelegramSettings,
         config: Callable[[], Config],
         state_dir: Path,
+        reload: Callable[[], TelegramSettings] | None = None,
     ) -> None:
         self.bot = bot
         self.settings = settings
+        #: Reads the settings anew before each pass, so a chat taken off the list is told and
+        #: heard no longer without a restart; None keeps the ones given.
+        self.reload = reload
         self.config = config
         self.path = state_dir / STATE_FILE
         #: Reads which loops the board started and are alive, from the records in its state folder.
@@ -588,6 +592,19 @@ class Bridge:
     def welcome(self, chat: int) -> None:
         self.bot.send(chat, "Paired. This chat now hears from your loops.")
 
+    def refresh(self) -> None:
+        """Take the settings as the config holds them now. Where they cannot be read, the pass
+        ends here, before anything is sent or accepted: who is allowed is not known."""
+        if self.reload is None:
+            return
+        try:
+            self.settings = self.reload()
+        except StoreError:
+            # Without the reason: it may quote a line of the file.
+            raise StoreError(
+                "the telegram settings cannot be read: nothing is sent or accepted until they can"
+            ) from None
+
     @staticmethod
     def backoff(failures: int) -> int:
         return BACKOFF_S[min(failures, len(BACKOFF_S) - 1)]
@@ -599,6 +616,7 @@ class Bridge:
         while rounds is None or done < rounds:
             done += 1
             try:
+                self.refresh()
                 # A send that fails must not keep presses and replies waiting: poll either way.
                 try:
                     self.notify()
