@@ -1147,6 +1147,67 @@ def test_a_reply_after_the_deadline_does_not_count_as_an_answer_in_time(
     ]
 
 
+LINK = "https://box.example.ts.net/loop/some-repo/scan"
+
+
+def units(text: str) -> int:
+    """How long the service counts a text: in UTF-16 code units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def test_a_long_question_with_a_long_default_keeps_the_deadline_and_the_link(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    fields = {"round": 2, "id": "price", "text": "q" * 3000, "blocks": True, "timeout_s": 600}
+    clock.write(scan, "question", {**fields, "default": "d" * 3000})
+    bridge_for(scan, tmp_path, fake).notify()
+
+    text = fake.sent[0]["text"]
+    assert units(text) <= 4096
+    assert "q…\nReply to this message to answer.\n\nWithout an answer by " in text
+    assert " UTC the loop goes on with: ddd" in text and text.endswith(f"d…\n\n{LINK}")
+    assert text.count("q") > 1900 and text.count("d") > 1900  # each its half
+    assert units(text) > 4000  # the room is used, not given away
+
+
+def test_a_question_in_characters_that_count_double_keeps_the_link(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    helper.emit("scan", "question", {"round": 2, "id": "long", "text": "😀" * 2500}, scan)
+    bridge_for(scan, tmp_path, fake).notify()
+
+    text = fake.sent[0]["text"]
+    assert 4090 <= units(text) <= 4096
+    assert text.endswith(f"😀…\nReply to this message to answer.\n\n{LINK}")
+
+
+def test_a_short_default_leaves_its_room_to_the_question(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    fields = {"round": 2, "id": "price", "text": "q" * 9000, "blocks": True, "timeout_s": 600}
+    clock.write(scan, "question", {**fields, "default": "Per seat"})
+    bridge_for(scan, tmp_path, fake).notify()
+
+    text = fake.sent[0]["text"]
+    assert 4090 <= units(text) <= 4096
+    assert text.endswith(f" UTC the loop goes on with: Per seat\n\n{LINK}")
+
+
+def test_the_notice_of_a_question_that_ran_out_keeps_the_link_after_a_long_default(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    fields = {"round": 2, "id": "price", "text": "How?", "blocks": True, "timeout_s": 600}
+    clock.write(scan, "question", {**fields, "default": "😀" * 2500})
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(11)
+    bridge.notify()
+
+    text = fake.sent[1]["text"]
+    assert 4090 <= units(text) <= 4096
+    assert text.endswith(f"😀…\nsome-repo · round 2\n\n{LINK}")
+
+
 # ---- pairing ----
 
 

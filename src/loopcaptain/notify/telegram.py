@@ -60,6 +60,18 @@ def cut(text: str, limit: int) -> str:
     return text
 
 
+def units(text: str) -> int:
+    """How long Telegram counts `text`: in UTF-16 code units."""
+    return sum(2 if ord(char) > 0xFFFF else 1 for char in text)
+
+
+def clipped(text: str, limit: int) -> str:
+    """`text` in at most `limit` units, with an ellipsis where it was cut; "" where nothing fits."""
+    if units(text) <= limit:
+        return text
+    return cut(text, limit - 1) + "…" if limit > 0 else ""
+
+
 def https_transport(token: str) -> Transport:
     def call(method: str, payload: Json, timeout: float) -> Json:
         request = urllib.request.Request(

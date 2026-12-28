@@ -26,7 +26,15 @@ from loopcaptain.board.overview import board_views, is_old
 from loopcaptain.board.steer import Runner, write_private
 from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop, question_mark, to_send
 from loopcaptain.notify.settings import TelegramSettings
-from loopcaptain.notify.telegram import MAX_CALLBACK_BYTES, Bot, Json, TelegramError
+from loopcaptain.notify.telegram import (
+    MAX_CALLBACK_BYTES,
+    MAX_TEXT,
+    Bot,
+    Json,
+    TelegramError,
+    clipped,
+    units,
+)
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.state import LoopState, OpenQuestion
 from loopcaptain.protocol.store import StoreError
@@ -36,8 +44,6 @@ log = logging.getLogger("loopcaptain.telegram")
 STATE_FILE = "telegram.json"
 #: How many buttons, shown questions and unseen loops' news are remembered; older ones go first.
 KEEP = 500
-#: A question longer than this is cut, so the link after it survives Telegram's 4096 characters.
-MAX_QUESTION = 3000
 #: How long `--pair` waits for the code.
 PAIR_WAIT_S = 300
 MAX_CHOICES = 8
@@ -171,37 +177,66 @@ def moment(when: datetime) -> str:
     return f"{when:%Y-%m-%d %H:%M} UTC"
 
 
-def short(text: str) -> str:
-    return text if len(text) <= MAX_QUESTION else text[:MAX_QUESTION] + "…"
+def fitted(room: int, texts: list[str]) -> list[str]:
+    """Each text cut to its share of `room` units, the shortest first: what one does not need is
+    left to the others."""
+    cut_to: dict[int, str] = {}
+    by_length = sorted(range(len(texts)), key=lambda place: units(texts[place]))
+    for turn, place in enumerate(by_length):
+        cut_to[place] = clipped(texts[place], max(room, 0) // (len(texts) - turn))
+        room -= units(cut_to[place])
+    return [cut_to[place] for place in range(len(texts))]
 
 
-def deadline_line(settings: TelegramSettings, question: OpenQuestion) -> str:
+def deadline_line(question: OpenQuestion, default: str) -> str:
     """What happens without an answer, for a question the loop waits for only so long; "" otherwise.
-    The default is the loop's text, so it goes only with `text: full`."""
+    `default` is the loop's text, so the caller passes it only with `text: full`."""
     due = question.gives_up
     if due is None:
         return ""
-    default = question.default_text if settings.text == "full" else ""
-    goes_on = f"the loop goes on with: {short(default)}" if default else "the loop goes on."
+    goes_on = f"the loop goes on with: {default}" if default else "the loop goes on."
     return f"Without an answer by {moment(due)} {goes_on}"
 
 
 def message_text(settings: TelegramSettings, alert: Alert) -> str:
+    """One alert in words, within what Telegram takes: the headline, the deadline and the link
+    come first, and the loop's own long texts (the question, the default) share what is left."""
     last = alert.state.last_round
-    asked = alert.question.round if alert.question else None
-    round_ = asked or (last.number if last else None)
-    lines = [alert.headline, alert.repo.key + (f" · round {round_}" if round_ else "")]
-    if settings.text == "full":
-        if alert.question:
-            lines += ["", short(alert.question.text)]
-            if not alert.question.options:
-                lines.append("Reply to this message to answer.")
-        elif alert.state.last_line and alert.status in ("stalled", "failed"):
-            lines += ["", short(alert.state.last_line)]
-    if alert.question and deadline_line(settings, alert.question):
-        lines += ["", deadline_line(settings, alert.question)]
+    question = alert.question
+    round_ = (question.round if question else None) or (last.number if last else None)
+    full = settings.text == "full"
+    head = f"{alert.headline}\n{alert.repo.key}" + (f" · round {round_}" if round_ else "")
+    words = ""
+    if full and question:
+        words = question.text
+    elif full and alert.status in ("stalled", "failed"):
+        words = alert.state.last_line
+    hint = "\nReply to this message to answer." if full and question and not question.options else ""
+    default = question.default_text if full and question and question.gives_up else ""
     link = loop_link(settings, alert.repo.key, alert.loop_id)
-    return "\n".join([*lines, *(["", link] if link else [])])
+
+    def laid_out(words: str, default: str) -> str:
+        deadline = deadline_line(question, default) if question else ""
+        parts = [head, f"\n\n{words}" if words else "", hint]
+        return "".join([*parts, f"\n\n{deadline}" if deadline else "", f"\n\n{link}" if link else ""])
+
+    # Measured with one character in each place a long text goes, which is then given back.
+    room = MAX_TEXT - units(laid_out(words[:1] and "x", default[:1] and "x")) + bool(words) + bool(default)
+    return laid_out(*fitted(room, [words, default]))
+
+
+def ran_out_text(settings: TelegramSettings, kept: dict[str, str], due: datetime) -> str:
+    """That a told question's time passed unanswered, the default cut so the link stays."""
+    round_ = f" · round {kept['round']}" if kept.get("round") else ""
+    link = loop_link(settings, kept.get("repo", ""), kept.get("loop", ""))
+
+    def laid_out(default: str) -> str:
+        went = f"The loop goes on with: {default}" if default else "The loop goes on without it."
+        lines = [f"{kept.get('title', '')}: no answer came by {moment(due)}. {went}"]
+        return "\n".join([*lines, kept.get("repo", "") + round_, *(["", link] if link else [])])
+
+    default = kept.get("default", "") if settings.text == "full" else ""
+    return laid_out(clipped(default, MAX_TEXT - units(laid_out("x")) + 1))
 
 
 class Bridge:
@@ -323,13 +358,7 @@ class Bridge:
             if due is not None and due > now():
                 continue
             if due is not None and self.ran_out(key, kept, due):
-                default = short(kept.get("default", "")) if self.settings.text == "full" else ""
-                went = f"The loop goes on with: {default}" if default else "The loop goes on without it."
-                round_ = f" · round {kept['round']}" if kept.get("round") else ""
-                link = loop_link(self.settings, kept.get("repo", ""), kept.get("loop", ""))
-                lines = [f"{kept.get('title', '')}: no answer came by {moment(due)}. {went}"]
-                lines += [kept.get("repo", "") + round_, *(["", link] if link else [])]
-                self.tell_every_chat("\n".join(lines))
+                self.tell_every_chat(ran_out_text(self.settings, kept, due))
             deadlines = {name: other for name, other in self.memory.deadlines.items() if name != key}
             self.save(replace(self.memory, deadlines=deadlines))
 
