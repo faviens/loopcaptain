@@ -66,7 +66,7 @@ def test_serve_prints_the_address_a_named_host_is_entered_by(
     capsys: pytest.CaptureFixture[str],
     served: list[dict[str, Any]],
 ) -> None:
-    """A cookie belongs to the host name a browser used: the phone needs the entry under its name."""
+    """A named host has a key of its own: the phone enters under its name, the laptop under the first line."""
     monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(tmp_path / "none.yaml"))
     port = free_port()
 
@@ -75,12 +75,18 @@ def test_serve_prints_the_address_a_named_host_is_entered_by(
     first, second = capsys.readouterr().out.splitlines()
     app = served[0]["app"]
     key = app.state.session.key
+    named_key = app.state.named_sessions["box.tail1234.ts.net"].key
+    assert key != named_key
     assert first.startswith(f"open http://127.0.0.1:{port}/enter?key={key} ")
-    assert f"box.tail1234.ts.net: https://box.tail1234.ts.net/enter?key={key} " in second
+    assert f"box.tail1234.ts.net, open https://box.tail1234.ts.net/enter?key={named_key} " in second
+    assert key not in second
     phone = TestClient(app, base_url="https://box.tail1234.ts.net", follow_redirects=False)
+    laptop = TestClient(app, base_url=f"http://127.0.0.1:{port}", follow_redirects=False)
     assert phone.get("/").status_code == 401
-    assert phone.get(f"/enter?key={key}").status_code == 303
+    assert phone.get(f"/enter?key={named_key}").status_code == 303
     assert phone.get("/").status_code == 200
+    assert laptop.get(f"/enter?key={key}").status_code == 303
+    assert laptop.get("/").status_code == 200
 
 
 def test_serve_makes_the_inbox_key_before_the_board_opens(

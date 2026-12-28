@@ -11,7 +11,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from loopcaptain.board.access import Session, is_open, local_path
-from loopcaptain.board.app import create_app, entry_address, session_for
+from loopcaptain.board.app import board_hosts, create_app, entry_address, named_sessions_for, session_for
 from loopcaptain.board.discover import Config
 from loopcaptain.board.steer import Runner
 from loopcaptain.protocol import store
@@ -211,3 +211,123 @@ def test_the_key_alone_cannot_make_the_cookie(stranger: TestClient) -> None:
     stranger.cookies.set(session.cookie_name, derived)
 
     assert stranger.get("/").status_code == 401
+
+
+# ---- a named host: a second device behind a proxy on this machine ----
+
+NAMED = "box.tail1234.ts.net"
+
+
+@pytest.fixture
+def two_doors(scan: Path, tmp_path: Path) -> tuple[TestClient, TestClient]:
+    """A laptop's browser on the board's own address and a phone's on a named host, neither let in."""
+    doors = named_sessions_for(8484, [NAMED])
+    app = create_app(
+        config=lambda: Config(repos=(scan,)),
+        runner=Runner(tmp_path / "state"),
+        allowed_hosts=board_hosts(8484, [NAMED]),
+        session=session_for(8484),
+        named_sessions=doors,
+    )
+    laptop = TestClient(app, base_url="http://127.0.0.1:8484", follow_redirects=False)
+    phone = TestClient(app, base_url=f"https://{NAMED}", follow_redirects=False)
+    return laptop, phone
+
+
+def named_session_of(client: TestClient) -> Session:
+    session: Session = client.app.state.named_sessions[NAMED]  # type: ignore[attr-defined]
+    return session
+
+
+def test_the_laptop_and_a_named_host_are_each_let_in_by_an_address_of_their_own(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    laptop, phone = two_doors
+    own, named = session_of(laptop), named_session_of(phone)
+
+    assert own.key != named.key
+    assert laptop.get(own.entry_path).status_code == 303
+    assert phone.get(named.entry_path).status_code == 303
+    assert laptop.get("/").status_code == 200 and phone.get("/").status_code == 200
+    assert own.cookie != named.cookie
+
+
+def test_the_named_hosts_address_is_spent_without_spending_the_laptops(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    laptop, phone = two_doors
+    named = named_session_of(phone)
+    phone.get(named.entry_path)
+    second_phone = TestClient(phone.app, base_url=f"https://{NAMED}", follow_redirects=False)
+
+    refused = second_phone.get(named.entry_path)
+
+    assert refused.status_code == 401 and "works once" in refused.text
+    assert "set-cookie" not in refused.headers
+    assert laptop.get(session_of(laptop).entry_path).status_code == 303
+    assert laptop.get("/").status_code == 200
+
+
+def test_the_key_of_one_host_does_not_open_the_other(two_doors: tuple[TestClient, TestClient]) -> None:
+    laptop, phone = two_doors
+
+    on_phone = phone.get(session_of(laptop).entry_path)
+    on_laptop = laptop.get(named_session_of(phone).entry_path)
+
+    assert on_phone.status_code == 401 and "set-cookie" not in on_phone.headers
+    assert on_laptop.status_code == 401 and "set-cookie" not in on_laptop.headers
+    assert not session_of(laptop).spent and not named_session_of(phone).spent
+
+
+def test_the_cookie_of_one_host_is_refused_on_the_other(two_doors: tuple[TestClient, TestClient]) -> None:
+    laptop, phone = two_doors
+    own, named = session_of(laptop), named_session_of(phone)
+    laptop.get(own.entry_path)
+    phone.get(named.entry_path)
+    carried_to_phone = TestClient(phone.app, base_url=f"https://{NAMED}", follow_redirects=False)
+    carried_to_laptop = TestClient(phone.app, base_url="http://localhost:8484", follow_redirects=False)
+
+    on_phone = carried_to_phone.get("/", headers={"cookie": f"{named.cookie_name}={own.cookie}"})
+    on_laptop = carried_to_laptop.get("/", headers={"cookie": f"{own.cookie_name}={named.cookie}"})
+
+    assert own.cookie_name == named.cookie_name
+    assert on_phone.status_code == 401 and on_laptop.status_code == 401
+    assert (
+        carried_to_laptop.get("/", headers={"cookie": f"{own.cookie_name}={own.cookie}"}).status_code == 200
+    )
+
+
+def test_the_named_hosts_cookie_is_for_https_only_and_the_laptops_is_as_before(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    laptop, phone = two_doors
+
+    named = phone.get(named_session_of(phone).entry_path).headers["set-cookie"].lower()
+    own = laptop.get(session_of(laptop).entry_path).headers["set-cookie"].lower()
+
+    assert "; secure" in named and "httponly" in named and "samesite=strict" in named
+    assert "secure" not in own and "httponly" in own and "samesite=strict" in own
+
+
+def test_a_host_that_is_neither_is_refused_on_a_board_with_a_named_host(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    laptop, phone = two_doors
+    laptop.get(session_of(laptop).entry_path)
+
+    for host in ("other.example", f"{NAMED}:8484", f"evil.{NAMED}", "127.0.0.1:9999", ""):
+        refused = laptop.get("/", headers={"host": host})
+        entered = phone.get(named_session_of(phone).entry_path, headers={"host": host})
+
+        assert refused.status_code == 400, host
+        assert entered.status_code == 400 and "set-cookie" not in entered.headers, host
+    assert not named_session_of(phone).spent
+
+
+def test_the_locked_page_on_a_named_host_points_at_the_line_for_that_name(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    laptop, phone = two_doors
+
+    assert f"the line that names <code>{NAMED}</code>" in phone.get("/").text
+    assert NAMED not in laptop.get("/").text

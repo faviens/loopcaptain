@@ -190,10 +190,16 @@ def port_is_free(port: int) -> bool:
 
 def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     """Say where the board is, then serve it until it is stopped."""
-    from loopcaptain.board.app import board_hosts, entry_address, named_entry_address, serve, session_for
+    from loopcaptain.board.app import (
+        entry_address,
+        named_entry_address,
+        named_sessions_for,
+        serve,
+        session_for,
+    )
 
     # A name that is not plain is refused before anything is printed.
-    names = sorted(board_hosts(port, host_names) - board_hosts(port))
+    named = named_sessions_for(port, host_names)
     if not port_is_free(port):
         raise StoreError(
             f"port {port} on {HOST} cannot be used: another board or program has it, or it is no port. "
@@ -203,14 +209,15 @@ def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     board_keys()
     session = session_for(port)
     sys.stdout.write(f"open {entry_address(port, session)}   ({watched_line()})\n")
-    for name in names:
-        # The cookie belongs to the name a browser used, so a phone enters under the name it reaches.
+    for name, door in named.items():
+        # A named host has a key and a cookie of its own, so a phone enters without spending the
+        # laptop's address.
         sys.stdout.write(
-            f"or, on a device that reaches {name}: {named_entry_address(name, session)}"
-            "   (the first address opened is the one that works)\n"
+            f"on a device that reaches {name}, open {named_entry_address(name, door)}"
+            "   (works once, on that device)\n"
         )
     sys.stdout.flush()
-    serve(port, session, host_names)
+    serve(port, session, named)
     return 0
 
 
