@@ -105,8 +105,9 @@ class Memory:
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: alert key -> the message not delivered yet: {"rows": its buttons, made once, "tries": how
-    #: often Telegram refused it, "since": when every chat was first found gone}
+    #: alert key -> the message not delivered yet: {"rows": its buttons, "made": the settings they
+    #: were made under, "tries": how often Telegram refused it, "since": when every chat was
+    #: first found gone}
     drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: alert key of a told question the loop waits for only so long -> {"repo", "loop", "title",
     #: "round", "due", "default"}: when "due" passes unanswered, that is said once
@@ -463,12 +464,18 @@ class Bridge:
 
     def deliver(self, memory: Memory, alert: Alert) -> Memory:
         """Send one alert to every chat. When no chat took it, the error propagates and the alert
-        is tried again, with the buttons made for it the first time: a retry mints none. Once one
-        chat has it, a chat that failed is logged and skipped, so no chat gets it twice."""
+        is tried again, with the buttons made for it the first time: a retry mints none, unless
+        what they were made under (`made`) has changed since; then they are forgotten and made
+        anew. Once one chat has it, a chat that failed is logged and skipped, so no chat gets it
+        twice."""
         draft = memory.drafts.get(alert.key)
-        if draft is None:
-            memory, rows = self.buttons_for(memory, alert)
-            memory = replace(memory, drafts={**memory.drafts, alert.key: {"rows": rows, "tries": 0}})
+        made = {"text": self.settings.text}
+        if draft is None or draft.get("made") != made:
+            # Nobody has the earlier buttons: with `text: minimal` now, no choice may stay one.
+            counted = {name: value for name, value in (draft or {}).items() if name in ("tries", "since")}
+            memory, rows = self.buttons_for(self.forget_draft(memory, alert.key, buttons_too=True), alert)
+            kept = {"tries": 0, **counted, "rows": rows, "made": made}
+            memory = replace(memory, drafts={**memory.drafts, alert.key: kept})
             self.save(memory)  # the buttons work as soon as any chat shows them
         else:
             rows = draft["rows"]

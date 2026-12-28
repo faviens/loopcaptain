@@ -1127,6 +1127,42 @@ def test_news_for_a_chat_that_stays_gone_is_given_up_after_a_day(
     assert bridge.notify() == 0
 
 
+BUSY = {"ok": False, "error_code": 429, "description": "Too Many Requests"}
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "labels"),
+    [
+        ("full", "minimal", ["Stop after this round"]),
+        ("minimal", "full", ["Per seat", "Per site", "Stop after this round"]),
+    ],
+)
+def test_a_message_tried_again_after_the_text_setting_changed_follows_the_new_setting(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    first: str,
+    then: str,
+    labels: Any,
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake, text=first)
+    bridge.bot = Bot(Refusing(fake, "Market scan", BUSY))
+    with pytest.raises(TelegramError):
+        bridge.notify()
+
+    bridge.settings = TelegramSettings(chats=frozenset({ME}), text=then)  # type: ignore[arg-type]
+    bridge.bot = Bot(fake)
+
+    assert bridge.notify() == 1
+    [message] = fake.sent
+    assert [row[0]["text"] for row in message["reply_markup"]["inline_keyboard"]] == labels
+    assert ("Per seat or per site?" in message["text"]) == (then == "full")
+    # No button of the message that never arrived is kept: a choice stays on the machine.
+    assert sorted(bridge.memory.buttons) == sorted(buttons_of(message))
+
+
 def test_with_no_chat_on_the_list_nothing_counts_as_told(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
