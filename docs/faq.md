@@ -58,10 +58,15 @@ machine: `uv tool install loopcaptain`.
 
 ## Does anything leave my machine?
 
-No. The board listens on `127.0.0.1` only, loads nothing from another
-origin and sends nothing anywhere. It reads files in the repositories you
-tell it to watch and writes only the inbox lines you send. The
-[threat model](security.md) says what it reads, runs and writes.
+Not unless you turn that on. The board listens on `127.0.0.1` only,
+loads nothing from another origin and sends nothing anywhere. It reads
+files in the repositories you tell it to watch and writes only the inbox
+lines you send. The one thing that sends is `loopcaptain telegram`, a
+separate command you run with a bot of your own: it tells your Telegram
+chat when a loop needs you, by default the loop's title, repository,
+round and status, with `text: full` the question too. Without it
+nothing leaves. The [threat model](security.md) says what the board
+reads, runs and writes, and what the bridge sends.
 
 ## How is this different from tracing and observability tools?
 

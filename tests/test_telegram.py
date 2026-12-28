@@ -1187,3 +1187,28 @@ def test_pairing_a_chat_that_is_listed_leaves_the_file_alone(tmp_path: Path) -> 
     add_chat(path, 7)
 
     assert path.read_text(encoding="utf-8") == COMMENTED and path.stat().st_mtime_ns == before
+
+
+# ---- what the texts promise ----
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def words_of(name: str) -> str:
+    return " ".join((ROOT / name).read_text(encoding="utf-8").split())
+
+
+def test_the_security_text_says_what_the_bridge_holds_and_what_minimal_still_carries() -> None:
+    text = words_of("SECURITY.md")
+
+    assert "which the board reads and, when it is run, the Telegram bridge" in text
+    assert "the bridge process holds the board's signing key material" in text
+    assert "whoever writes those files chooses these words" in text
+    assert "nothing is sent off the machine unless `loopcaptain telegram` is run" in text
+
+
+def test_the_questions_page_does_not_say_nothing_ever_leaves() -> None:
+    text = words_of("docs/faq.md")
+
+    assert "Not unless you turn that on." in text
+    assert "The one thing that sends is `loopcaptain telegram`" in text

@@ -159,11 +159,15 @@ telegram:
   board_url: https://<machine>.<tailnet>.ts.net
 ```
 
-1. `text: minimal`, the default, sends the loop's name, repository,
+1. `text: minimal`, the default, sends the loop's title, repository,
    round and status, and a button to stop after this round. Telegram can
    read what a bot sends, so the question itself goes only with
    `text: full`, which adds its text and one button per choice; reply to
-   the message to answer in words.
+   the message to answer in words. A loop with several open questions
+   gets a message for each. A question the loop waits for only so long
+   names its deadline (in UTC) and, with `text: full`, what the loop
+   goes on with; when the time passes unanswered, one more message
+   says so.
 2. `board_url`, with the board on your phone (section 5), puts a link to
    the loop's page in each message.
 3. A press or a reply goes through the same checks as the board's forms
