@@ -15,7 +15,7 @@ import pytest
 from loopcaptain.board import steer
 from loopcaptain.board.discover import Config, find_repos
 from loopcaptain.board.steer import Runner
-from loopcaptain.notify.bridge import Bridge
+from loopcaptain.notify.bridge import MAX_LABEL, MAX_TRIES, Bridge
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
 from loopcaptain.notify.telegram import Bot, TelegramError
 from loopcaptain.protocol import store
@@ -690,3 +690,135 @@ def test_a_loop_that_went_silent_weeks_ago_is_not_told_about(
     clock.pass_(60 * 24 * 15)
 
     assert bridge.notify() == 0
+
+
+# ---- a message the service will not take ----
+
+
+def second_loop_asks(helper: types.ModuleType, scan: Path) -> None:
+    helper.register("other", {"title": "Other loop", "steps": [{"id": "plan", "kind": "plan"}]}, scan)
+    helper.emit("other", "round_started", {"round": 1}, scan)
+    helper.emit("other", "question", {"round": 1, "id": "go", "text": "Go on?", "options": OPTIONS}, scan)
+
+
+class Refusing:
+    """A Telegram that takes every message but those naming `word`, and records each try."""
+
+    def __init__(self, fake: FakeTelegram, word: str, answer: dict[str, Any]) -> None:
+        self.fake, self.word, self.answer = fake, word, answer
+        self.tried: list[dict[str, Any]] = []
+
+    def __call__(self, method: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if method == "sendMessage" and self.word in payload["text"]:
+            self.tried.append(payload)
+            return self.answer
+        return self.fake(method, payload, timeout)
+
+
+BAD_REQUEST = {"ok": False, "error_code": 400, "description": "Bad Request: BUTTON_DATA_INVALID"}
+
+
+def buttons_of(payload: dict[str, Any]) -> list[str]:
+    return [row[0]["callback_data"] for row in payload["reply_markup"]["inline_keyboard"]]
+
+
+def test_a_message_the_service_refuses_does_not_hold_back_the_others(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    second_loop_asks(helper, scan)
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.bot = Bot(Refusing(fake, "Other loop", BAD_REQUEST))
+
+    assert bridge.notify() == 1
+
+    assert ["Market scan" in message["text"] for message in fake.sent] == [True]
+
+
+def test_a_refused_message_is_tried_with_the_same_buttons_then_dropped_and_logged(
+    scan: Path,
+    tmp_path: Path,
+    helper: types.ModuleType,
+    fake: FakeTelegram,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    second_loop_asks(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    refusing = Refusing(fake, "Other loop", BAD_REQUEST)
+    bridge.bot = Bot(refusing)
+
+    with caplog.at_level("WARNING", logger="loopcaptain.telegram"):
+        counts = [bridge.notify() for _ in range(MAX_TRIES + 3)]
+
+    assert counts == [0] * (MAX_TRIES + 3)
+    assert len(refusing.tried) == MAX_TRIES
+    assert len({tuple(buttons_of(payload)) for payload in refusing.tried}) == 1
+    assert "gave up" in caplog.text and "some-repo/other" in caplog.text
+    assert not bridge.memory.buttons and not bridge.memory.drafts
+
+
+def test_retries_while_the_service_is_busy_do_not_use_up_the_remembered_buttons(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    seat = buttons_of(fake.sent[0])[0]
+    second_loop_asks(helper, scan)
+    busy = Refusing(fake, "Other loop", {"ok": False, "error_code": 429, "description": "Too Many Requests"})
+    bridge.bot = Bot(busy)
+
+    for _ in range(300):
+        with pytest.raises(TelegramError):
+            bridge.notify()
+    bridge.bot = Bot(fake)
+
+    assert bridge.notify() == 1
+    assert buttons_of(fake.sent[-1]) == buttons_of(busy.tried[0])
+    assert seat in bridge.memory.buttons and len(bridge.memory.buttons) == 6
+
+
+def test_a_label_the_service_would_refuse_is_cut_or_left_out(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    options = [
+        {"id": "long", "label": "Per seat " * 40},
+        {"id": "bare", "label": "  "},
+        {"id": "", "label": ""},
+    ]
+    helper.emit("scan", "question", {"round": 2, "id": "price", "text": "How?", "options": options}, scan)
+    bridge_for(scan, tmp_path, fake).notify()
+
+    labels = [row[0]["text"] for row in fake.sent[0]["reply_markup"]["inline_keyboard"]]
+    assert len(labels) == 3 and labels[1:] == ["bare", "Stop after this round"]
+    assert labels[0].startswith("Per seat Per seat") and len(labels[0]) == MAX_LABEL
+    assert all(
+        1 <= len(row[0]["callback_data"].encode()) <= 64
+        for row in fake.sent[0]["reply_markup"]["inline_keyboard"]
+    )
+
+
+def test_a_message_is_cut_to_what_the_service_takes_counted_as_it_counts() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def take(method: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(payload)
+        return {"ok": True, "result": {"message_id": 1}}
+
+    Bot(take).send(ME, "😀" * 3000)
+    Bot(take).send(ME, "a" * 5000)
+
+    assert [len(payload["text"].encode("utf-16-le")) // 2 for payload in sent] == [4096, 4096]
+
+
+def test_a_long_last_line_keeps_the_link(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.write(scan, "step_finished", {"round": 2, "step": "build", "label": "x" * 9000})
+    clock.pass_(60)
+    bridge.notify()
+
+    assert len(fake.sent[0]["text"]) <= 4096
+    assert fake.sent[0]["text"].endswith("https://box.example.ts.net/loop/some-repo/scan")

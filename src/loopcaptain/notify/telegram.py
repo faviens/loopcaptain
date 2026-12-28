@@ -23,8 +23,10 @@ TOKEN_ENV = "LOOPCAPTAIN_TELEGRAM_TOKEN"
 POLL_S = 25
 #: Seconds the HTTP call may take beyond the poll.
 SLACK_S = 10
-#: Telegram's limit for a message's text.
+#: Telegram's limit for a message's text, which it counts in UTF-16 code units.
 MAX_TEXT = 4096
+#: Telegram's limits for what a button carries back when pressed, in bytes.
+MAX_CALLBACK_BYTES = 64
 
 Json = dict[str, Any]
 #: Calls one API method with a JSON body and returns the decoded answer; tests pass a fake.
@@ -36,11 +38,26 @@ FOR_GOOD = ("Forbidden", "chat not found")
 
 
 class TelegramError(Exception):
-    """A call failed. The text never contains the token. `for_good`: retrying will not help."""
+    """A call failed. The text never contains the token. `for_good`: retrying will not help, the
+    chat is gone. `rejected`: Telegram answered that this request is wrong (a field it does not
+    take), so the same request fails again while others go through."""
 
-    def __init__(self, text: str, for_good: bool = False) -> None:
+    def __init__(self, text: str, for_good: bool = False, rejected: bool = False) -> None:
         super().__init__(text)
         self.for_good = for_good
+        self.rejected = rejected
+
+
+def cut(text: str, limit: int) -> str:
+    """`text` cut to `limit` UTF-16 code units, as Telegram counts a message, on a whole character."""
+    if len(text) <= limit // 2:
+        return text  # no character takes more than two units
+    units = 0
+    for index, char in enumerate(text):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > limit:
+            return text[:index]
+    return text
 
 
 def https_transport(token: str) -> Transport:
@@ -81,13 +98,17 @@ class Bot:
             raise TelegramError(f"{method}: an answer that is not an object")
         if not answer.get("ok"):
             description = str(answer.get("description", "refused"))
-            raise TelegramError(f"{method}: {description}", any(mark in description for mark in FOR_GOOD))
+            raise TelegramError(
+                f"{method}: {description}",
+                for_good=any(mark in description for mark in FOR_GOOD),
+                rejected=answer.get("error_code") == 400 or description.startswith("Bad Request"),
+            )
         return answer.get("result")
 
     def send(self, chat: int, text: str, buttons: list[list[Json]] | None = None) -> int:
         payload: Json = {
             "chat_id": chat,
-            "text": text[:MAX_TEXT],
+            "text": cut(text, MAX_TEXT),
             "link_preview_options": {"is_disabled": True},
         }
         if buttons:

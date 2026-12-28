@@ -25,7 +25,7 @@ from loopcaptain.board.overview import board_views, is_old
 from loopcaptain.board.steer import Runner, write_private
 from loopcaptain.notify.alerts import SETTLED, Alert, alert_of, alerts_of, to_send
 from loopcaptain.notify.settings import TelegramSettings
-from loopcaptain.notify.telegram import Bot, Json, TelegramError
+from loopcaptain.notify.telegram import MAX_CALLBACK_BYTES, Bot, Json, TelegramError
 from loopcaptain.protocol.state import OpenQuestion
 from loopcaptain.protocol.store import StoreError
 
@@ -39,6 +39,10 @@ MAX_QUESTION = 3000
 #: How long `--pair` waits for the code.
 PAIR_WAIT_S = 300
 MAX_CHOICES = 8
+#: A button's label is cut to this: Telegram refuses an empty one, and a long one fills the screen.
+MAX_LABEL = 64
+#: How often a message Telegram refuses as wrong is tried before the bridge gives up on it.
+MAX_TRIES = 3
 BACKOFF_S = (5, 15, 60)
 STATUS_REPLY_LIMIT = 40
 
@@ -52,10 +56,19 @@ class Memory:
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: alert key -> the message not delivered yet: {"rows": its buttons, made once, "tries": how
+    #: often Telegram refused it}
+    drafts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def recent(items: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+def recent[Kept](items: dict[str, Kept]) -> dict[str, Kept]:
     return dict(list(items.items())[-KEEP:])
+
+
+def label_of(text: str, fallback: str = "") -> str:
+    """A button's label as Telegram takes it: not empty, on one line, cut; "" where there is none."""
+    plain = " ".join(text.split()) or " ".join(fallback.split())
+    return plain if len(plain) <= MAX_LABEL else plain[: MAX_LABEL - 1] + "…"
 
 
 def read_memory(path: Path) -> Memory:
@@ -83,6 +96,7 @@ def memory_of(data: dict[str, Any]) -> Memory:
         started=bool(data.get("started", False)),
         buttons=dict(data.get("buttons", {})),
         asked=dict(data.get("asked", {})),
+        drafts={str(key): dict(draft) for key, draft in dict(data.get("drafts", {})).items()},
     )
 
 
@@ -93,6 +107,7 @@ def write_memory(path: Path, memory: Memory) -> None:
         "started": memory.started,
         "buttons": recent(memory.buttons),
         "asked": recent(memory.asked),
+        "drafts": recent(memory.drafts),
     }
     # A crash mid-write must not lose what was sent and read: write aside, then swap in.
     aside = path.with_suffix(".json.tmp")
@@ -124,7 +139,8 @@ def message_text(settings: TelegramSettings, alert: Alert) -> str:
             if not alert.question.options:
                 lines.append("Reply to this message to answer.")
         elif alert.state.last_line and alert.status in ("stalled", "failed"):
-            lines += ["", alert.state.last_line]
+            last_line = alert.state.last_line
+            lines += ["", last_line if len(last_line) <= MAX_QUESTION else last_line[:MAX_QUESTION] + "…"]
     link = loop_link(settings, alert)
     return "\n".join([*lines, *(["", link] if link else [])])
 
@@ -151,6 +167,7 @@ class Bridge:
 
     def button(self, memory: Memory, label: str, action: dict[str, str]) -> tuple[Memory, Json]:
         ident = secrets.token_hex(6)
+        assert 1 <= len(ident.encode()) <= MAX_CALLBACK_BYTES
         return replace(memory, buttons={**memory.buttons, ident: action}), {
             "text": label,
             "callback_data": ident,
@@ -162,8 +179,11 @@ class Bridge:
         question = alert.question
         if self.settings.text == "full" and question and question.id:
             for option in question.options[:MAX_CHOICES]:
+                label = label_of(option.label, option.id)
+                if not label or not option.id:
+                    continue  # nothing to show, or nothing a press could name
                 action = {**where, **asking_of(question), "do": "reply", "choice": option.id}
-                memory, pressed = self.button(memory, option.label, action)
+                memory, pressed = self.button(memory, label, action)
                 rows.append([pressed])
         if alert.status not in SETTLED and not alert.state.stop_requested:
             # A stop is pressed on what the message said; once the loop has moved on, it is refused.
@@ -189,18 +209,53 @@ class Bridge:
         # What is so now and is not about to be sent counts as sent: told before, or left out on
         # the first run.
         settled = tuple(alert.key for alert in alerts if alert.key not in news)
-        self.save(replace(self.memory, started=True, sent=(*past, *settled)))
+        drafts = {key: draft for key, draft in self.memory.drafts.items() if key in news}
+        self.save(replace(self.memory, started=True, sent=(*past, *settled), drafts=drafts))
+        told = 0
         for alert in fresh:
-            memory = self.deliver(self.memory, alert)
-            self.save(replace(memory, sent=(*memory.sent, alert.key)))
-        return len(fresh)
+            try:
+                memory = self.deliver(self.memory, alert)
+            except TelegramError as problem:
+                if not problem.rejected:
+                    raise  # nothing gets through just now: all of it is tried again later
+                self.save(self.refused(self.memory, alert, problem))
+                continue  # this message is wrong; the next one need not be
+            told += 1
+            self.save(replace(self.forget_draft(memory, alert.key), sent=(*memory.sent, alert.key)))
+        return told
+
+    @staticmethod
+    def forget_draft(memory: Memory, key: str, buttons_too: bool = False) -> Memory:
+        draft = memory.drafts.get(key, {})
+        gone = {button["callback_data"] for row in draft.get("rows", []) for button in row}
+        buttons = {
+            ident: action for ident, action in memory.buttons.items() if not (buttons_too and ident in gone)
+        }
+        drafts = {name: other for name, other in memory.drafts.items() if name != key}
+        return replace(memory, drafts=drafts, buttons=buttons)
+
+    def refused(self, memory: Memory, alert: Alert, problem: TelegramError) -> Memory:
+        """Count one more try of a message Telegram refuses as wrong; past MAX_TRIES it is given up:
+        logged, counted as sent, its buttons forgotten, so it holds nothing back and is not tried for ever."""
+        draft = memory.drafts.get(alert.key, {})
+        tries = int(draft.get("tries", 0)) + 1
+        if tries < MAX_TRIES:
+            return replace(memory, drafts={**memory.drafts, alert.key: {**draft, "tries": tries}})
+        log.warning("gave up on telling about %s after %d tries: %s", alert.key, tries, problem)
+        memory = self.forget_draft(memory, alert.key, buttons_too=True)
+        return replace(memory, sent=(*memory.sent, alert.key))
 
     def deliver(self, memory: Memory, alert: Alert) -> Memory:
-        """Send one alert to every chat. When no chat took it and Telegram may take it later (no
-        network, too many requests), the error propagates and the alert is tried again. Once one
+        """Send one alert to every chat. When no chat took it, the error propagates and the alert
+        is tried again, with the buttons made for it the first time: a retry mints none. Once one
         chat has it, a chat that failed is logged and skipped, so no chat gets it twice."""
-        memory, rows = self.buttons_for(memory, alert)
-        self.save(memory)  # the buttons work as soon as any chat shows them
+        draft = memory.drafts.get(alert.key)
+        if draft is None:
+            memory, rows = self.buttons_for(memory, alert)
+            memory = replace(memory, drafts={**memory.drafts, alert.key: {"rows": rows, "tries": 0}})
+            self.save(memory)  # the buttons work as soon as any chat shows them
+        else:
+            rows = draft["rows"]
         text = message_text(self.settings, alert)
         failed: TelegramError | None = None
         delivered = 0
@@ -209,7 +264,8 @@ class Bridge:
                 message_id = self.bot.send(chat, text, rows)
             except TelegramError as problem:
                 log.warning("one chat did not get it: %s", problem)
-                failed = problem if not problem.for_good else failed
+                if not problem.for_good and (failed is None or failed.rejected):
+                    failed = problem  # of several, one that may pass later is the one to report
                 continue
             delivered += 1
             if alert.question and alert.question.id and self.settings.text == "full":
