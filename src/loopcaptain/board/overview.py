@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from loopcaptain.board.discover import LoopView, Repo, git_branch
+from loopcaptain.board.discover import (
+    Config,
+    LoopView,
+    Repo,
+    find_repos,
+    git_branch,
+    load_loop,
+    loops_of,
+    put_aside,
+)
 from loopcaptain.board.filters import place
+from loopcaptain.board.steer import Runner
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.state import no_progress_signs
 
@@ -135,6 +145,19 @@ APART = frozenset({"hidden"})
 #: A loop that stalled or failed and has written nothing for this long is no alarm any more: it
 #: stays listed, marked old, and leaves the count of loops that need a look.
 OLD_AFTER = timedelta(days=14)
+
+
+def board_views(config: Config, runner: Runner) -> list[LoopView]:
+    """Every loop as the board shows it, for the pages and for whatever else speaks for the board:
+    a loop the board started and that is alive counts as running however quiet it is, and a loop
+    the person hid is marked so."""
+    views = []
+    for repo in find_repos(config):
+        for home, loop_id in loops_of(repo):
+            process = runner.process(home, loop_id)
+            view = load_loop(home, loop_id, process_alive=bool(process and process.alive))
+            views.append(replace(view, hidden=put_aside(config, home, loop_id)))
+    return views
 
 
 def is_old(view: LoopView, at: datetime | None = None) -> bool:

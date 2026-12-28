@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import types
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,9 @@ from typing import Any
 
 import pytest
 
-from loopcaptain.board.discover import Config
+from loopcaptain.board import steer
+from loopcaptain.board.discover import Config, find_repos
+from loopcaptain.board.steer import Runner
 from loopcaptain.notify.bridge import Bridge
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
 from loopcaptain.notify.telegram import Bot, TelegramError
@@ -574,6 +577,7 @@ class Clock:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.ahead = timedelta(0)
         monkeypatch.setattr("loopcaptain.board.discover.now", self.now)
+        monkeypatch.setattr("loopcaptain.board.overview.now", self.now)
 
     def now(self) -> datetime:
         return datetime.now(UTC) + self.ahead
@@ -630,3 +634,59 @@ def test_a_round_that_fails_again_after_a_new_try_is_told_again(
     helper.emit("scan", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, scan)
 
     assert bridge.notify() == 1
+
+
+# ---- the chat reads the loops as the board's pages do ----
+
+
+def started_by_the_board(scan: Path, state_dir: Path) -> None:
+    """A record as the board writes it at Start, for a process that is alive: this one."""
+    runner = Runner(state_dir)
+    [repo] = find_repos(Config(repos=(scan,)))
+    record = {
+        "pid": os.getpid(),
+        "command": "python loop.py",
+        "started": datetime.now(UTC).isoformat(),
+        "boot": steer.boot_time(),
+        "process_start": steer.process_start_time(os.getpid()),
+        "repo": steer.identity(repo),
+    }
+    state_dir.mkdir(parents=True, exist_ok=True)
+    runner.record_path(repo, "scan").write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_a_quiet_loop_the_board_started_and_that_is_alive_is_not_called_silent(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    started_by_the_board(scan, tmp_path / "state")
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(120)
+    fake.say(ME, "/status")
+
+    assert bridge.notify() == 0
+    bridge.poll()
+    assert fake.sent[-1]["text"] == "Market scan · some-repo: running"
+
+
+def test_a_hidden_loop_is_not_told_about(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    hidden = Config(repos=(scan,), hidden=(scan / ".loops" / "scan",))
+    bridge = Bridge(Bot(fake), TelegramSettings(chats=frozenset({ME})), lambda: hidden, tmp_path / "state")
+    fake.say(ME, "/status")
+
+    assert bridge.notify() == 0
+    bridge.poll()
+    assert fake.sent[-1]["text"] == "No loops on the board.\n1 hidden loop is left out."
+
+
+def test_a_loop_that_went_silent_weeks_ago_is_not_told_about(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(60 * 24 * 15)
+
+    assert bridge.notify() == 0

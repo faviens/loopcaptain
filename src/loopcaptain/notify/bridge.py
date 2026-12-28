@@ -20,8 +20,9 @@ from typing import Any
 from urllib.parse import quote
 
 from loopcaptain.board.answer import send_reply, send_stop
-from loopcaptain.board.discover import Config, LoopView, find_loop, load_all, load_loop
-from loopcaptain.board.steer import write_private
+from loopcaptain.board.discover import Config, LoopView, find_loop, load_loop
+from loopcaptain.board.overview import board_views, is_old
+from loopcaptain.board.steer import Runner, write_private
 from loopcaptain.notify.alerts import SETTLED, Alert, alert_of, alerts_of, to_send
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import Bot, Json, TelegramError
@@ -140,6 +141,8 @@ class Bridge:
         self.settings = settings
         self.config = config
         self.path = state_dir / STATE_FILE
+        #: Reads which loops the board started and are alive, from the records in its state folder.
+        self.runner = Runner(state_dir)
         self.memory = read_memory(self.path)
 
     def save(self, memory: Memory) -> None:
@@ -171,7 +174,9 @@ class Bridge:
 
     def notify(self) -> int:
         """Send every alert not sent before to every allowed chat; return how many went out."""
-        views = load_all(self.config())
+        # As the first page counts them: a loop the person hid, and one that stopped short
+        # weeks ago, are no alarm.
+        views = [view for view in self.views() if not view.hidden and not is_old(view)]
         alerts = alerts_of(views)
         sent = frozenset(self.memory.sent)
         fresh = to_send(alerts, sent, first_run=not self.memory.started)
@@ -214,9 +219,16 @@ class Bridge:
             raise failed
         return memory
 
+    def views(self) -> list[LoopView]:
+        """Every loop as the board's pages show it (`board_views`), so a chat and a page agree."""
+        return board_views(self.config(), self.runner)
+
     def find(self, repo_key: str, loop_id: str) -> LoopView | None:
         found = find_loop(self.config(), repo_key, loop_id)
-        return load_loop(found[0], loop_id) if found else None
+        if not found:
+            return None
+        process = self.runner.process(found[0], loop_id)
+        return load_loop(found[0], loop_id, process_alive=bool(process and process.alive))
 
     def act(self, action: dict[str, str], text: str = "") -> str:
         view = self.find(action.get("repo", ""), action.get("loop", ""))
@@ -243,15 +255,18 @@ class Bridge:
             return str(problem)
 
     def status_text(self) -> str:
-        views = load_all(self.config())
-        if not views:
-            return "No loops on the board."
+        every = self.views()
+        views = [view for view in every if not view.hidden]
         lines = [
             f"{view.title} · {view.repo.key}: {view.state.status if view.state else 'unreadable'}"
             for view in views
         ]
         more = len(lines) - STATUS_REPLY_LIMIT
-        return "\n".join(lines[:STATUS_REPLY_LIMIT] + ([f"and {more} more"] if more > 0 else []))
+        shown = lines[:STATUS_REPLY_LIMIT] + ([f"and {more} more"] if more > 0 else [])
+        hidden = len(every) - len(views)
+        if hidden:
+            shown.append(f"{hidden} hidden loop{' is' if hidden == 1 else 's are'} left out.")
+        return "\n".join(["No loops on the board.", *shown] if not views else shown)
 
     def handle(self, update: Json) -> None:
         callback = update.get("callback_query")

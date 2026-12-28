@@ -17,7 +17,7 @@ import secrets
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, cast
@@ -53,7 +53,15 @@ from loopcaptain.board.errors import add_error_pages, secured
 from loopcaptain.board.files import TEXT_SUFFIXES, inside, is_named, named_paths, read_bounded
 from loopcaptain.board.filters import ago, lead, minutes, place, stamp, tokens, usd
 from loopcaptain.board.graph import layout
-from loopcaptain.board.overview import APART, GROUPS, filter_views, group_of, projects_of, repeated_ids
+from loopcaptain.board.overview import (
+    APART,
+    GROUPS,
+    board_views,
+    filter_views,
+    group_of,
+    projects_of,
+    repeated_ids,
+)
 from loopcaptain.board.steer import Runner
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
@@ -241,14 +249,7 @@ def create_app(
         return repo, manifest, load_loop(repo, loop_id, process_alive=bool(process and process.alive))
 
     def all_views() -> list[LoopView]:
-        views = []
-        cfg = config()
-        for repo in find_repos(cfg):
-            for home, loop_id in loops_of(repo):
-                process = steer.process(home, loop_id)
-                view = load_loop(home, loop_id, process_alive=bool(process and process.alive))
-                views.append(replace(view, hidden=put_aside(cfg, home, loop_id)))
-        return views
+        return board_views(config(), steer)
 
     def same_id_elsewhere(repo_key: str, loop_id: str) -> tuple[str, ...]:
         """The other watched repositories that have a loop with this id, by their keys."""
