@@ -829,7 +829,8 @@ def board_hosts(port: int, names: list[str] | tuple[str, ...] = ()) -> frozenset
     """
     added = set()
     for name in names:
-        plain = name.strip().lower()
+        # A full name may be written with its closing dot; a browser's Host header carries it without.
+        plain = name.strip().lower().removesuffix(".")
         if not HOST_NAME.fullmatch(plain):
             raise StoreError(f"not a plain host name: {name!r} (no scheme, port, path or wildcard)")
         added.add(plain)
@@ -864,7 +865,7 @@ def named_sessions_for(port: int, names: list[str] | tuple[str, ...] = ()) -> di
 def named_entry_address(name: str, session: Session) -> str:
     """The entry under a host name a proxy on this machine forwards, with that name's own key: the
     address for the browser that reaches the board by that name. The proxy is taken to serve HTTPS."""
-    return f"https://{name.strip().lower()}{session.entry_path}"
+    return f"https://{name.strip().lower().removesuffix('.')}{session.entry_path}"
 
 
 def serve(port: int, session: Session, named_sessions: Mapping[str, Session] | None = None) -> None:

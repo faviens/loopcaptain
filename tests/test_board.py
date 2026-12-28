@@ -1307,7 +1307,15 @@ def test_the_board_also_answers_to_a_host_name_the_person_names() -> None:
     assert hosts == frozenset({"127.0.0.1:8484", "localhost:8484", "box.tail1234.ts.net", "laptop.local"})
 
 
-@pytest.mark.parametrize("name", ["http://box.ts.net", "*.ts.net", "box.ts.net/x", "", "a b", "box:443"])
+def test_a_host_name_written_with_its_closing_dot_is_the_name_without_it() -> None:
+    """`box.example.ts.net.` is how a resolver prints a full name; a browser sends it without the dot."""
+    assert board_hosts(8484, ["box.tail1234.ts.net."]) == board_hosts(8484, ["box.tail1234.ts.net"])
+    assert list(named_sessions_for(8484, ["Box.tail1234.ts.net."])) == ["box.tail1234.ts.net"]
+
+
+@pytest.mark.parametrize(
+    "name", ["http://box.ts.net", "*.ts.net", "box.ts.net/x", "", "a b", "box:443", ".", "box.ts.net.."]
+)
 def test_a_host_name_that_is_not_a_plain_name_is_refused(name: str) -> None:
     with pytest.raises(StoreError, match="host name"):
         board_hosts(8484, [name])
