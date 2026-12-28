@@ -11,7 +11,7 @@ folders. No build step, no JavaScript framework, no database.
 | `errors.py` | What a refusal or a fault looks like: `error.html` for a browser, the same words as JSON for the page's script |
 | `files.py` | Which files of a repository the viewer opens: the deny-list and the text suffixes |
 | `filters.py` | How times, money, tokens and places read on a page |
-| `overview.py` | The first page: loops grouped by repository, the text and status filters |
+| `overview.py` | The first page: loops grouped by repository, the text and status filters; `board_views`, every loop as the board shows it, which the pages and the Telegram bridge both read |
 | `trend.py` | The small SVG line per measure and the bars against the caps |
 | `discover.py` | Which repositories are watched (`loopcaptain.local.yaml`) and loading a loop into a `LoopView` |
 | `graph.py` | The picture of one round: each step gets a column and a row; the template draws the SVG |

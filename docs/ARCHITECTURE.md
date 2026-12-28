@@ -1039,12 +1039,22 @@ chip. A repository moved to another folder loses its hidden entries, as it loses
 ## 43. The board may tell a chat the person turned on, and takes answers back only as inbox lines
 
 **Decision.** `loopcaptain telegram` (`src/loopcaptain/notify/`) reads the
-status the board derives, sends one message per new piece of news (an
-open question, failed, stalled, capped, done, stopped) to the chats in
-`telegram.chats`, and long-polls Telegram for button presses and
-replies. An answer goes through `board/answer.py`, the code the board's
-forms use, and becomes a signed `reply` or `stop` line. By default a
-message holds the loop's name and status only (`text: minimal`).
+loops as the pages do (`board_views` in `board/overview.py`: a loop the
+board started and that is alive is running, a hidden or long-dead one
+is no alarm), sends one message per new piece of news (each open
+question, a round that failed, went silent or waits, capped, done,
+stopped) to the chats in `telegram.chats`, and long-polls Telegram for
+button presses and replies. News is keyed by what it is about (the
+asking of a question; the round and, for an end, its time), sent once
+and remembered after the status has passed; the first run tells only
+the questions open then. A message Telegram refuses as wrong is tried
+three times with the buttons made for it once, then given up and
+logged, and holds no other back. An answer goes through
+`board/answer.py`, the code the board's forms use, and becomes a
+signed `reply` or `stop` line, so the bridge process reads the board's
+signing secret. By default a message holds the loop's title and status
+only (`text: minimal`). A chat is paired only after the person at the
+terminal has seen who sent the code and agreed.
 
 **Why.** A loop that waits for an answer while the person is away
 wastes hours. A push to the phone is the one thing a page cannot do. A
@@ -1060,4 +1070,6 @@ no bot interface. A webhook: a port open to Telegram. Starting a loop
 from a chat: Start runs a command, and a chat is a weaker proof of who
 pressed than the page on the person's own machine. The full question by
 default: Telegram can read a bot's chats, so loop text leaves the
-machine only when the person says so.
+machine only when the person says so. A general notifier with Telegram
+as one channel among several: this bridge also takes answers back,
+which a send-only setting does not, and it depends on no such setting.
