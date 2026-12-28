@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
@@ -57,8 +58,17 @@ class FakeTelegram:
         callback = {"id": f"cb{update_id}", "data": data, "message": {"chat": {"id": chat, "type": kind}}}
         self.inbox.append({"update_id": update_id, "callback_query": callback})
 
-    def say(self, chat: int, text: str, reply_to: int | None = None, kind: str = "private") -> None:
+    def say(
+        self,
+        chat: int,
+        text: str,
+        reply_to: int | None = None,
+        kind: str = "private",
+        sender: dict[str, Any] | None = None,
+    ) -> None:
         message: dict[str, Any] = {"chat": {"id": chat, "type": kind}, "text": text}
+        if sender is not None:
+            message["from"] = sender
         if reply_to:
             message["reply_to_message"] = {"message_id": reply_to}
         self.inbox.append({"update_id": len(self.inbox) + 1, "message": message})
@@ -226,7 +236,8 @@ def test_pairing_takes_the_code_only_from_a_private_chat(
     fake.say(STRANGER, "abc123", kind="group")
     fake.say(ME, "/start abc123")
 
-    assert bridge_for(scan, tmp_path, fake).pair("abc123", wait_s=0) == ME
+    assert bridge_for(scan, tmp_path, fake).pair("abc123", wait_s=0).chat == ME
+    assert fake.sent == []  # nothing is said to a chat before the person has agreed to it
 
 
 def test_pairing_gives_up(scan: Path, tmp_path: Path, fake: FakeTelegram) -> None:
@@ -256,7 +267,15 @@ def test_pairing_adds_the_chat_and_keeps_the_rest_of_the_config(tmp_path: Path) 
 
 @pytest.mark.parametrize(
     "section",
-    [{"chats": "1001"}, {"chats": [True]}, {"text": "everything"}, {"board_url": "http://box"}, "yes"],
+    [
+        {"chats": "1001"},
+        {"chats": [True]},
+        {"chats": [-1001234567890]},
+        {"chats": [0]},
+        {"text": "everything"},
+        {"board_url": "http://box"},
+        "yes",
+    ],
 )
 def test_a_wrong_telegram_section_is_refused(section: object) -> None:
     with pytest.raises(StoreError, match="telegram"):
@@ -1041,3 +1060,65 @@ def test_a_question_answered_before_its_deadline_is_not_said_to_have_run_out(
 
     assert len(fake.sent) == sent
     assert not bridge.memory.deadlines
+
+
+# ---- pairing ----
+
+
+def test_pairing_names_who_sent_the_code_in_letters_a_terminal_can_show(
+    scan: Path, tmp_path: Path, fake: FakeTelegram
+) -> None:
+    sender = {"id": ME, "first_name": "Ada\x1b[2J", "last_name": "L" * 200, "username": "ada\n"}
+    fake.say(ME, "abc123", sender=sender)
+
+    found = bridge_for(scan, tmp_path, fake).pair("abc123", wait_s=0)
+
+    assert found.chat == ME
+    assert found.name.startswith("Ada[2J LLLL") and found.name.endswith("(@ada)")
+    assert found.name.isprintable() and len(found.name) <= 80
+
+
+def pairing_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeTelegram, typed: str
+) -> tuple[int, Path]:
+    """`loopcaptain telegram --pair` against the fake, with `typed` at the terminal."""
+    from loopcaptain.cli import main
+
+    config = tmp_path / "config.yaml"
+    config.write_text("repos: []\n", encoding="utf-8")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+    monkeypatch.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "kept"))
+    monkeypatch.setenv("LOOPCAPTAIN_TELEGRAM_TOKEN", "not-a-token")
+    monkeypatch.setattr("loopcaptain.notify.telegram.https_transport", lambda token: fake)
+    monkeypatch.setattr("secrets.token_hex", lambda size: "c0de")
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    fake.say(ME, "c0de", sender={"id": ME, "first_name": "Ada", "username": "ada"})
+    return main(["telegram", "--pair"]), config
+
+
+def test_pairing_shows_the_sender_and_adds_the_chat_only_after_a_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeTelegram
+) -> None:
+    code, config = pairing_command(tmp_path, monkeypatch, fake, "yes\n")
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert f"the code came from Ada (@ada), chat id {ME}" in out
+    assert load_settings(config).chats == frozenset({ME})
+    assert [message["text"] for message in fake.sent] == ["Paired. This chat now hears from your loops."]
+
+
+@pytest.mark.parametrize("typed", ["no\n", "\n", ""])
+def test_pairing_adds_nothing_without_a_yes_at_the_terminal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake: FakeTelegram,
+    typed: str,
+) -> None:
+    code, config = pairing_command(tmp_path, monkeypatch, fake, typed)
+
+    assert code == 1
+    assert "was not added" in capsys.readouterr().err
+    assert load_settings(config).chats == frozenset()
+    assert fake.sent == []

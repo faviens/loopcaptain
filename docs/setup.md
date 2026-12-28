@@ -142,8 +142,12 @@ calls Telegram and waits for replies; nothing on this machine listens.
    loopcaptain telegram --pair      # prints a code; send it to your bot
    ```
 
-   The chat id goes into the config under `telegram.chats`. Only a
-   private chat can pair, and only listed private chats are heard.
+   The terminal then shows who sent the code, by name and chat id,
+   and asks; only after `yes` does the chat id go into the config under
+   `telegram.chats`. Check that it is you: anyone who learns the bot's
+   name can write to it. Only a private chat can pair, only listed
+   private chats are heard, and a group's id (below 0) in the list is
+   refused.
    Stop a running `loopcaptain telegram` before pairing (both would
    read the bot's updates) and start it again after.
 3. Run it beside the board: `loopcaptain telegram`.

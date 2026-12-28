@@ -50,6 +50,28 @@ STATUS_REPLY_LIMIT = 40
 
 
 @dataclass(frozen=True)
+class Sender:
+    """Who sent the pairing code: the chat's id, and the name Telegram gives for the person, for
+    the one at the terminal to check before the chat is allowed."""
+
+    chat: int
+    name: str
+
+
+def sender_name(person: object) -> str:
+    """A name as a terminal can show it: what Telegram says of the sender is a stranger's text."""
+
+    def plain(value: object, limit: int) -> str:
+        shown = "".join(char for char in str(value or "") if char.isprintable())
+        return " ".join(shown.split())[:limit]
+
+    who = person if isinstance(person, dict) else {}
+    name = plain(f"{who.get('first_name') or ''} {who.get('last_name') or ''}", 40) or "no name given"
+    user = plain(who.get("username"), 32)
+    return f"{name} (@{user})" if user else name
+
+
+@dataclass(frozen=True)
 class Memory:
     offset: int = 0
     sent: tuple[str, ...] = ()
@@ -493,19 +515,25 @@ class Bridge:
             updates.append(update)
         return updates
 
-    def pair(self, code: str, wait_s: float = PAIR_WAIT_S) -> int:
-        """Wait for `code` from a private chat and return that chat's id; anything else is ignored."""
+    def pair(self, code: str, wait_s: float = PAIR_WAIT_S) -> Sender:
+        """Wait for `code` from a private chat and return who sent it; anything else is ignored.
+        Nothing is said to that chat and nothing is allowed here: the caller asks the person first."""
         until = time.monotonic() + wait_s
         while True:
             for update in self.read_updates():
                 message = update.get("message") or {}
                 chat = message.get("chat") or {}
+                ident = chat.get("id")
                 words = str(message.get("text") or "").split()
-                if chat.get("type") == "private" and code in words:
-                    self.bot.send(int(chat["id"]), "Paired. This chat now hears from your loops.")
-                    return int(chat["id"])
+                if chat.get("type") != "private" or not isinstance(ident, int) or ident <= 0:
+                    continue
+                if code in words:
+                    return Sender(ident, sender_name(message.get("from")))
             if time.monotonic() >= until:
                 raise StoreError("no chat sent the code in time")
+
+    def welcome(self, chat: int) -> None:
+        self.bot.send(chat, "Paired. This chat now hears from your loops.")
 
     @staticmethod
     def backoff(failures: int) -> int:

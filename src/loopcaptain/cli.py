@@ -241,12 +241,24 @@ def run_telegram(args: argparse.Namespace) -> int:
     if args.pair:
         code = secrets.token_hex(5)
         sys.stdout.write(f"within five minutes, send this to your bot from Telegram: {code}\n")
+        sys.stdout.flush()
         try:
-            chat = bridge.pair(code)
+            sender = bridge.pair(code)
         except TelegramError as problem:
             raise StoreError(f"pairing failed: {problem}") from None
-        add_chat(source, chat)
+        # The code is typed into a chat anyone can open with the bot's name: the person at the
+        # terminal says whether the chat it came from is theirs.
+        sys.stdout.write(f"the code came from {sender.name}, chat id {sender.chat}\n")
+        sys.stdout.write("allow this chat to read and steer your loops? type yes: ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            raise StoreError("the chat was not added: nothing was written")
+        add_chat(source, sender.chat)
         sys.stdout.write(f"paired; the chat is allowed in {as_written(source)}\n")
+        try:
+            bridge.welcome(sender.chat)
+        except TelegramError as problem:
+            sys.stdout.write(f"the chat could not be told so: {problem}\n")
         return 0
     if not settings.chats:
         raise StoreError("no chat is allowed yet: run `loopcaptain telegram --pair` first")

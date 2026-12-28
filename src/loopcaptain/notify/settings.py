@@ -54,6 +54,10 @@ def parse_settings(data: dict[str, Any], name: str = "config") -> TelegramSettin
         isinstance(chat, int) and not isinstance(chat, bool) for chat in chats
     ):
         raise StoreError(f"{name}: `{SECTION}.chats` must be a list of chat ids")
+    if any(chat <= 0 for chat in chats):
+        # Telegram numbers a private chat above 0; a group or channel, below. In a group every
+        # member could steer, so one is refused here and not only ignored when it writes.
+        raise StoreError(f"{name}: `{SECTION}.chats` takes private chats only, ids above 0")
     text = section.get("text", "minimal")
     if text not in ("minimal", "full"):
         raise StoreError(f"{name}: `{SECTION}.text` is `minimal` or `full`")
