@@ -187,6 +187,10 @@ def create_app(
         host = request.headers.get("host", "")
         if host not in allowed_hosts:
             return PlainTextResponse("this board answers only on its own address", status_code=400)
+        if host in doors:
+            # A named host is reached through a proxy that serves HTTPS and speaks plain HTTP to the
+            # board. Not every proxy says so in a header, so the addresses on a page never depend on it.
+            request.scope["scheme"] = "https"
         if is_open(request.url.path) or door_of(request).admits(request.cookies):
             response = await call_next(request)
         else:

@@ -333,6 +333,25 @@ def test_the_locked_page_on_a_named_host_points_at_the_line_for_that_name(
     assert NAMED not in laptop.get("/").text
 
 
+def test_a_named_host_gets_https_addresses_when_the_proxy_does_not_say_the_scheme(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """The board hears plain HTTP from the proxy; a proxy that keeps Host may send no X-Forwarded-Proto."""
+    laptop, phone = two_doors
+    named = named_session_of(phone)
+    phone.get(named.entry_path)
+    behind_proxy = TestClient(phone.app, base_url=f"http://{NAMED}", follow_redirects=False)
+
+    locked = behind_proxy.get("/").text
+    page = behind_proxy.get("/", headers={"cookie": f"{named.cookie_name}={named.cookie}"})
+    laptop.get(session_of(laptop).entry_path)
+
+    assert f'href="https://{NAMED}/static/style.css' in locked and f"http://{NAMED}" not in locked
+    assert page.status_code == 200
+    assert f'href="https://{NAMED}/static/style.css' in page.text and f"http://{NAMED}" not in page.text
+    assert 'href="http://127.0.0.1:8484/static/style.css' in laptop.get("/").text
+
+
 def test_the_security_text_says_what_a_device_on_a_named_host_can_do() -> None:
     text = " ".join((Path(__file__).resolve().parents[1] / "SECURITY.md").read_text(encoding="utf-8").split())
 
