@@ -724,7 +724,8 @@ picture (`served_board` in `scripts/shots.py`).
 **Why.** The address carries the key, and it does not stay in the
 terminal: it lands in the browser's history, in the scrollback, and in
 the transcript of any agent session that ran `make serve` for the
-person. Spent at first use, none of those copies lets anyone in. The
+person. Spent at first use, none of those copies lets anyone in; an
+address nobody has opened yet stays valid until the board stops. The
 cookie is not derived from the key, so a copy cannot be turned into a
 cookie by hand either.
 
@@ -925,7 +926,12 @@ the pages (a chat bridge, a push service such as ntfy) is a separate
 piece, not part of the board's pages.
 
 **What it costs.** The entry address has to reach the phone by hand at
-every start of `serve`. Not seen on a real phone and tailnet yet
+every start of `serve`. An entry address that is printed and never
+opened stays valid until the board stops: section 31 spends an address
+at first use and adds no expiry, so a copy of an unopened one in a
+scrollback or a note lets in the first device that opens it under that
+name. `serve` says so beside the address. Not seen on a real phone and
+tailnet yet
 (`.agent/DEFERRED_VERIFICATION.md`).
 
 ## 38. The viewer opens the files a loop names, and no other

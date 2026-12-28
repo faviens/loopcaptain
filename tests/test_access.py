@@ -412,3 +412,18 @@ def test_no_text_says_nothing_leaves_the_machine_without_naming_the_devices_let_
     assert "Started with `--host-name`, it also answers a device of yours" in faq
     assert "sends nothing anywhere, except the pages to a device let in under `serve --host-name`" in agents
     assert "nothing leaves the machine except to the devices the person lets in" in llms
+
+
+def test_the_texts_say_an_address_never_opened_stays_valid_until_the_board_stops() -> None:
+    root = Path(__file__).resolve().parents[1]
+    security, architecture = (
+        " ".join((root / name).read_text(encoding="utf-8").split())
+        for name in ("SECURITY.md", "docs/ARCHITECTURE.md")
+    )
+
+    assert "refused after that, so a copy left in a history" not in security
+    assert "Once it has been opened, a copy left in a history, a scrollback or a transcript lets" in security
+    assert "An address that was never opened stays valid until that board stops" in security
+    assert (
+        "An entry address that is printed and never opened stays valid until the board stops" in architecture
+    )

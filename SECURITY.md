@@ -95,15 +95,19 @@ reaches a loop:
    address or a cookie from an earlier start is refused. Every form also
    carries a per-process token. The printed address works once: it lets
    one browser in, which stays in while that board runs, and is refused
-   after that, so a copy left in a history, a scrollback or a transcript
-   lets nobody in. Another browser needs a restart of `serve`. A name
+   after that. Once it has been opened, a copy left in a history, a
+   scrollback or a transcript lets nobody in. An address that was never
+   opened stays valid until that board stops; nothing else expires it,
+   so such a copy lets in the first browser that opens it on a host the
+   board answers to. Another browser needs a restart of `serve`. A name
    given with `--host-name` has a session of its own: `serve` prints a
    second address with a key of its own, which lets one browser in
    under that name; its cookie is marked `Secure`. The key and the
    cookie of one host are refused on the other. The named host's
    address travels from the terminal to the other device by hand;
    whoever reads it first on the way and reaches the name gets in
-   instead.
+   instead. Printed and not opened, it stays valid in the same way:
+   open it on your device soon after the start, or stop the board.
 8. **What that does not cover:** a process that runs as you and can read
    your terminal, your browser's cookie store or the board's memory can
    get in, as it can read the watched repositories and the board's keys
