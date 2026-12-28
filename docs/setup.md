@@ -117,6 +117,9 @@ loopcaptain serve --host-name <machine>.<tailnet>.ts.net
    board one tap away only until then.
 4. `--host-name` takes a plain name, no scheme, port or wildcard, and
    may be given more than once. Without it the board refuses the name.
+   The proxy has to listen on port 443, the one `tailscale serve` uses
+   by default: on any other port the browser sends the name with the
+   port, which the board refuses.
 5. Keep the name private. Only your tailnet's devices reach it, and
    each still needs the cookie, but anyone the machine is shared with
    there can try the address. Do not turn on `tailscale funnel` for
