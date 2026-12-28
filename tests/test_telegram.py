@@ -445,6 +445,8 @@ def test_watch_keeps_the_telegram_settings(
     monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(path))
 
     assert main(["watch", str(scan)]) == 0
+    assert main(["hide", str(scan), "scan"]) == 0
+    assert main(["unhide", str(scan), "scan"]) == 0
     assert main(["unwatch", str(scan)]) == 0
 
     assert load_settings(path) == TelegramSettings(chats=frozenset({ME}), text="full")
