@@ -53,6 +53,8 @@ log = logging.getLogger("loopcaptain.telegram")
 STATE_FILE = "telegram.json"
 #: How many buttons, shown questions and unseen loops' news are remembered; older ones go first.
 KEEP = 500
+#: How many loops are remembered as seen; more than a board holds.
+KEEP_SEEN = 5000
 #: How long `--pair` waits for the code.
 PAIR_WAIT_S = 300
 MAX_CHOICES = 8
@@ -92,6 +94,9 @@ class Memory:
     offset: int = 0
     sent: tuple[str, ...] = ()
     started: bool = False
+    #: The loops seen on the board and not hidden, as their alerts' keys begin; None in a memory
+    #: written before they were kept, which takes the loops it then finds as seen.
+    seen: tuple[str, ...] | None = None
     #: button id -> what it does: {"do": "reply"|"stop", "repo", "home", "loop", "question", "asked",
     #: "choice"}; "home" is where the repository is, by which it is found, "repo" its key on the board,
     #: and for a stop the "news" it was shown with, the "round" and when that round "ended"
@@ -139,6 +144,7 @@ def memory_of(data: dict[str, Any]) -> Memory:
         offset=int(data.get("offset", 0)),
         sent=tuple(data.get("sent", ())),
         started=bool(data.get("started", False)),
+        seen=tuple(data["seen"]) if "seen" in data else None,
         buttons=dict(data.get("buttons", {})),
         asked=dict(data.get("asked", {})),
         drafts={str(key): dict(draft) for key, draft in dict(data.get("drafts", {})).items()},
@@ -151,6 +157,7 @@ def write_memory(path: Path, memory: Memory) -> None:
         "offset": memory.offset,
         "sent": list(memory.sent),
         "started": memory.started,
+        **({} if memory.seen is None else {"seen": list(memory.seen)}),
         "buttons": recent(memory.buttons),
         "asked": recent(memory.asked),
         "drafts": recent(memory.drafts),
@@ -310,10 +317,18 @@ class Bridge:
         """Send every alert not sent before to every allowed chat; return how many went out."""
         # As the first page counts them: a loop the person hid, and one that stopped short
         # weeks ago, are no alarm.
-        views = [view for view in self.views() if not view.hidden and not is_old(view)]
+        shown, hidden = self.shown_and_hidden()
+        views = [view for view in shown if not is_old(view)]
         alerts = alerts_of(views)
         sent = frozenset(self.memory.sent)
-        fresh = to_send(alerts, sent, first_run=not self.memory.started)
+        here = {marks_of(view.repo, view.loop_id)[0] for view in shown}
+        # A memory from before loops were kept as seen saw every loop that is here now.
+        known = self.memory.seen if self.memory.started else ()
+        seen_before = here if known is None else frozenset(known)
+        fresh = to_send(alerts, sent, first_seen=frozenset(here - seen_before))
+        # A hidden loop is forgotten, so what it did while hidden is no news when it is shown again.
+        away = {marks_of(view.repo, view.loop_id)[0] for view in hidden}
+        seen = (*(mark for mark in known or () if mark not in here | away), *sorted(here))[-KEEP_SEEN:]
         # What was sent stays sent while it is still so, and for the last KEEP pieces of news
         # after: a loop that leaves a status and comes back to it in the same round (silent,
         # awake, silent) has been told already.
@@ -324,7 +339,7 @@ class Bridge:
         # the first run.
         settled = tuple(alert.key for alert in alerts if alert.key not in news)
         drafts = {key: draft for key, draft in self.memory.drafts.items() if key in news}
-        self.save(replace(self.memory, started=True, sent=(*past, *settled), drafts=drafts))
+        self.save(replace(self.memory, started=True, seen=seen, sent=(*past, *settled), drafts=drafts))
         self.tell_what_ran_out()
         told = 0
         for alert in fresh:
@@ -452,6 +467,10 @@ class Bridge:
         if failed is not None and delivered == 0:
             raise failed
         return memory
+
+    def shown_and_hidden(self) -> tuple[list[LoopView], list[LoopView]]:
+        every = self.views()
+        return [view for view in every if not view.hidden], [view for view in every if view.hidden]
 
     def views(self) -> list[LoopView]:
         """Every loop as the board's pages show it (`board_views`), so a chat and a page agree."""

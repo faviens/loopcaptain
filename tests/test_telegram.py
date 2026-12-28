@@ -921,6 +921,77 @@ def test_a_deadline_remembered_under_the_board_key_is_still_said_when_it_runs_ou
     ]
 
 
+# ---- a loop the bridge sees for the first time ----
+
+
+def test_watching_a_repository_whose_loop_ended_before_tells_only_what_happens_after(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    watched = [scan]
+    settings = TelegramSettings(chats=frozenset({ME}))
+    config = lambda: Config(repos=tuple(watched))  # noqa: E731
+    bridge = Bridge(Bot(fake), settings, config, tmp_path / "state")
+    bridge.notify()
+    old = tmp_path / "old-repo"
+    old.mkdir()
+    helper.register("tidy", {"title": "Tidy up", "steps": [{"id": "plan", "kind": "plan"}]}, old)
+    helper.emit("tidy", "round_started", {"round": 1}, old)
+    helper.emit("tidy", "round_finished", {"round": 1, "verdict": "done", "summary": "Closed."}, old)
+
+    watched.append(old)
+
+    assert bridge.notify() == 0
+    bridge = Bridge(Bot(fake), settings, config, tmp_path / "state")  # after a restart too
+    assert bridge.notify() == 0
+    helper.emit("tidy", "round_started", {"round": 2}, old)
+    assert bridge.notify() == 0
+    helper.emit("tidy", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, old)
+    assert bridge.notify() == 1
+    assert fake.sent[0]["text"].splitlines()[0] == "Tidy up failed"
+
+
+def test_a_question_open_in_a_repository_watched_later_is_told(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    watched: list[Path] = []
+    settings = TelegramSettings(chats=frozenset({ME}))
+    bridge = Bridge(Bot(fake), settings, lambda: Config(repos=tuple(watched)), tmp_path / "state")
+    bridge.notify()
+    ask(helper, scan)
+
+    watched.append(scan)
+
+    assert bridge.notify() == 1
+
+
+def test_unhiding_a_loop_that_ended_while_hidden_tells_nothing(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    hidden = [scan / ".loops" / "scan"]
+    settings = TelegramSettings(chats=frozenset({ME}))
+    config = lambda: Config(repos=(scan,), hidden=tuple(hidden))  # noqa: E731
+    bridge = Bridge(Bot(fake), settings, config, tmp_path / "state")
+    bridge.notify()
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "done", "summary": "Closed."}, scan)
+    assert bridge.notify() == 0
+
+    hidden.clear()
+
+    assert bridge.notify() == 0
+    assert fake.sent == []
+
+
+def test_a_memory_that_lists_no_loops_seen_takes_those_on_the_board_as_seen(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    remembered_as_before(tmp_path, store.read_events(scan, "scan")[0][-1].ts, {})
+    bridge = bridge_for(scan, tmp_path, fake)
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, scan)
+
+    assert bridge.notify() == 1  # it ran before and saw this loop: its end is news
+
+
 # ---- a message the service will not take ----
 
 

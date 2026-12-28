@@ -1050,7 +1050,8 @@ the repository is, not by its key on the board, which changes when a
 second folder of the same name is watched; buttons find their loop the
 same way. News is sent once
 and remembered after the status has passed; the first run tells only
-the questions open then. A message Telegram refuses as wrong is tried
+the questions open then, and so does the first sight of a loop later
+(a repository newly watched, a loop unhidden). A message Telegram refuses as wrong is tried
 three times with the buttons made for it once, then given up and
 logged, and holds no other back. An answer goes through
 `board/answer.py`, the code the board's forms use, and becomes a

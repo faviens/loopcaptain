@@ -176,9 +176,10 @@ telegram:
 4. Each piece of news goes out once; it is tried again while no chat
    could be reached. The first time it runs, the bridge tells only the
    questions open at that moment, not every loop that failed, went
-   silent or ended before. A loop that goes silent, wakes and goes silent
-   again in one round is told once for that round; what was sent is
-   kept in
+   silent or ended before; the same holds for a repository you start
+   to watch later and for a loop you unhide. A loop that goes silent,
+   wakes and goes silent again in one round is told once for that
+   round; what was sent is kept in
    `telegram.json` in the board's state folder
    (`~/.local/state/loopcaptain`, or the folder `LOOPCAPTAIN_STATE`
    names), wherever it is started from.

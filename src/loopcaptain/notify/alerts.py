@@ -45,6 +45,8 @@ class Alert:
     #: The key as it was written while it named the repository by its key on the board: news
     #: remembered under it was told.
     earlier_key: str = ""
+    #: The loop it is about, as its key begins.
+    where: str = ""
 
     @property
     def keys(self) -> frozenset[str]:
@@ -108,6 +110,7 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
                 state,
                 question,
                 f"{earlier}:question:{question_mark(question)}",
+                where,
             )
             for question in open_now
         ]
@@ -119,16 +122,17 @@ def alerts_of_loop(view: LoopView) -> list[Alert]:
     ended = last.finished.isoformat() if last and last.finished and kind in SETTLED else "-"
     what = f"{kind}:{round_mark}:{ended}"
     told = Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{what}", state)
-    return [replace(told, earlier_key=f"{earlier}:{what}")]
+    return [replace(told, earlier_key=f"{earlier}:{what}", where=where)]
 
 
 def alerts_of(views: list[LoopView]) -> list[Alert]:
     return [alert for view in views for alert in alerts_of_loop(view)]
 
 
-def to_send(alerts: list[Alert], sent: frozenset[str], first_run: bool) -> list[Alert]:
-    """The alerts not sent before. On a channel's first run only the questions open right now are
-    news: a loop that failed, went silent or ended before the channel existed is not, and counts
-    as told."""
+def to_send(alerts: list[Alert], sent: frozenset[str], first_seen: frozenset[str]) -> list[Alert]:
+    """The alerts not sent before. Of a loop the channel sees for the first time (`first_seen`, as
+    its keys begin: every loop on the channel's first run, later a repository newly watched or a
+    loop unhidden) only the questions open right now are news: that it failed, went silent or
+    ended happened before the channel looked, and counts as told."""
     fresh = [alert for alert in alerts if not alert.keys & sent]
-    return [alert for alert in fresh if not (first_run and alert.question is None)]
+    return [alert for alert in fresh if not (alert.where in first_seen and alert.question is None)]
