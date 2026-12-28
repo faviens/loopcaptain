@@ -28,7 +28,7 @@ from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop,
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import MAX_CALLBACK_BYTES, Bot, Json, TelegramError
 from loopcaptain.protocol.models import now
-from loopcaptain.protocol.state import OpenQuestion
+from loopcaptain.protocol.state import LoopState, OpenQuestion
 from loopcaptain.protocol.store import StoreError
 
 log = logging.getLogger("loopcaptain.telegram")
@@ -47,6 +47,7 @@ MAX_LABEL = 64
 MAX_TRIES = 3
 BACKOFF_S = (5, 15, 60)
 STATUS_REPLY_LIMIT = 40
+MOVED_ON = "Not sent: the loop has moved on since that message. Send /status."
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,8 @@ class Memory:
     offset: int = 0
     sent: tuple[str, ...] = ()
     started: bool = False
-    #: button id -> what it does: {"do": "reply"|"stop", "repo", "loop", "question", "asked", "choice"}
+    #: button id -> what it does: {"do": "reply"|"stop", "repo", "loop", "question", "asked", "choice"},
+    #: and for a stop the "news" it was shown with, the "round" and when that round "ended"
     buttons: dict[str, dict[str, str]] = field(default_factory=dict)
     #: message id -> the question it showed, so a reply in words can answer it
     asked: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -148,6 +150,14 @@ def asking_of(question: OpenQuestion) -> dict[str, str]:
     """Which asking a message showed, by id and by time, as the board's form names it: a loop may
     ask again under the same id, and an answer to the earlier asking is not one to the later."""
     return {"question": question.id or "", "asked": question.asked.isoformat()}
+
+
+def standing(state: LoopState) -> dict[str, str]:
+    """Where a loop stands, for a stop button to name: its last round and, where that round has
+    ended, when. A round started again ends at another time."""
+    last = state.last_round
+    ended = last.finished.isoformat() if last and last.finished else ""
+    return {"round": str(last.number if last else 0), "ended": ended}
 
 
 def loop_link(settings: TelegramSettings, repo_key: str, loop_id: str) -> str:
@@ -236,7 +246,7 @@ class Bridge:
                 rows.append([pressed])
         if alert.status not in SETTLED and not alert.state.stop_requested:
             # A stop is pressed on what the message said; once the loop has moved on, it is refused.
-            action = {**where, "do": "stop", "news": alert.key}
+            action = {**where, "do": "stop", "news": alert.key, **standing(alert.state)}
             memory, pressed = self.button(memory, "Stop after this round", action)
             rows.append([pressed])
         return memory, rows
@@ -407,7 +417,9 @@ class Bridge:
             return "That loop is no longer on the board."
         news = action.get("news")
         if news is not None and news not in {alert.key for alert in alerts_of_loop(view)}:
-            return "Not sent: the loop has moved on since that message. Send /status."
+            return MOVED_ON
+        if action.get("do") == "stop" and view.state and self.moved_on(view.state, action):
+            return MOVED_ON
         if action.get("do") == "reply" and not action.get("question") and self.shown_later(view, action):
             return "Not sent: the loop shows another question first. Answer that one, then reply here again."
         try:
@@ -424,6 +436,17 @@ class Bridge:
             )
         except StoreError as problem:
             return str(problem)
+
+    @staticmethod
+    def moved_on(state: LoopState, action: dict[str, str]) -> bool:
+        """Whether a stop button is from a round the loop has left: "after this round" meant the
+        round its message named, not a later one and not the same round started again. A button
+        made before rounds were kept names none and is held to its news alone."""
+        if "round" not in action:
+            return False
+        now_at = standing(state)
+        ended = action.get("ended", "")
+        return now_at["round"] != action["round"] or bool(ended and now_at["ended"] != ended)
 
     @staticmethod
     def shown_later(view: LoopView, action: dict[str, str]) -> bool:

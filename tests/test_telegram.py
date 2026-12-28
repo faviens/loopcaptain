@@ -383,6 +383,43 @@ def test_a_stop_from_an_old_message_is_refused_once_the_loop_moved_on(
     assert fake.toasts[0].startswith("Not sent: the loop has moved on")
 
 
+def test_a_stop_from_a_message_of_an_earlier_round_is_refused(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)  # asked in passing: it stays open while the loop goes on
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    stop = fake.sent[0]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"]
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "continue", "summary": "On."}, scan)
+    helper.emit("scan", "round_started", {"round": 3}, scan)
+
+    fake.press(ME, stop)
+    bridge.poll()
+
+    assert store.read_inbox(scan, "scan") == ([], [])
+    assert fake.toasts == ["Not sent: the loop has moved on since that message. Send /status."]
+
+
+def test_a_stop_from_a_message_about_a_round_that_ended_is_refused_once_it_ran_again(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Needs a look."}, scan)
+    assert bridge.notify() == 1
+    stop = fake.sent[0]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"]
+    time.sleep(0.002)
+    helper.emit("scan", "round_started", {"round": 2}, scan)  # started again: the same round, anew
+    time.sleep(0.002)
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "wait", "summary": "Needs a look."}, scan)
+
+    fake.press(ME, stop)
+    bridge.poll()
+
+    assert store.read_inbox(scan, "scan") == ([], [])
+    assert fake.toasts == ["Not sent: the loop has moved on since that message. Send /status."]
+
+
 def test_a_broken_memory_file_starts_afresh(scan: Path, tmp_path: Path, fake: FakeTelegram) -> None:
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / "telegram.json").write_text("[1, 2]", encoding="utf-8")
