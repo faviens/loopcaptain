@@ -17,8 +17,13 @@
 <h1>This address was used already</h1>
 <p class="lead">The address the board prints works once: it let one browser in, and that browser stays in while the board runs.</p>
 <ol class="steps">
+{% if named %}
+  <li>To use the board here, stop it in its terminal and start it again with <code>loopcaptain serve --host-name {{ named }}</code>.</li>
+  <li>Open the new address it prints for <code>{{ named }}</code> in this browser. A browser let in before has to open its new address too.</li>
+{% else %}
   <li>To use the board here, stop it in its terminal and start it again with <code>loopcaptain serve</code> (or <code>make serve</code>).</li>
   <li>Open the new address it prints in this browser. A browser let in before has to open the new address too.</li>
+{% endif %}
 </ol>
 {% else %}
 <h1>Open the board from its own address</h1>

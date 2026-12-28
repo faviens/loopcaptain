@@ -268,6 +268,26 @@ def test_the_named_hosts_address_is_spent_without_spending_the_laptops(
     assert laptop.get("/").status_code == 200
 
 
+def test_the_used_page_on_a_named_host_says_how_to_restart_with_that_name(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """A restart without `--host-name` would refuse the phone's name altogether."""
+    laptop, phone = two_doors
+    own, named = session_of(laptop), named_session_of(phone)
+    phone.get(named.entry_path)
+    laptop.get(own.entry_path)
+    second_phone = TestClient(phone.app, base_url=f"https://{NAMED}", follow_redirects=False)
+    second_laptop = TestClient(phone.app, base_url="http://127.0.0.1:8484", follow_redirects=False)
+
+    on_phone = second_phone.get(named.entry_path).text
+    on_laptop = second_laptop.get(own.entry_path).text
+
+    assert f"<code>loopcaptain serve --host-name {NAMED}</code>" in on_phone
+    assert "make serve" not in on_phone
+    assert "<code>loopcaptain serve</code> (or <code>make serve</code>)" in on_laptop
+    assert "--host-name" not in on_laptop
+
+
 def test_the_key_of_one_host_does_not_open_the_other(two_doors: tuple[TestClient, TestClient]) -> None:
     laptop, phone = two_doors
 
