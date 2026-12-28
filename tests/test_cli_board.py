@@ -60,6 +60,29 @@ def test_serve_says_in_one_line_where_the_board_is_and_what_it_watches(
     assert "1 repository with loops" in out and "config.yaml" in out
 
 
+def test_serve_prints_the_address_a_named_host_is_entered_by(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    served: list[dict[str, Any]],
+) -> None:
+    """A cookie belongs to the host name a browser used: the phone needs the entry under its name."""
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(tmp_path / "none.yaml"))
+    port = free_port()
+
+    assert cli_main(["serve", "--port", str(port), "--host-name", "Box.tail1234.ts.net"]) == 0
+
+    first, second = capsys.readouterr().out.splitlines()
+    app = served[0]["app"]
+    key = app.state.session.key
+    assert first.startswith(f"open http://127.0.0.1:{port}/enter?key={key} ")
+    assert f"box.tail1234.ts.net: https://box.tail1234.ts.net/enter?key={key} " in second
+    phone = TestClient(app, base_url="https://box.tail1234.ts.net", follow_redirects=False)
+    assert phone.get("/").status_code == 401
+    assert phone.get(f"/enter?key={key}").status_code == 303
+    assert phone.get("/").status_code == 200
+
+
 def test_serve_makes_the_inbox_key_before_the_board_opens(
     tmp_path: Path, inbox_key: Path, monkeypatch: pytest.MonkeyPatch, served: list[dict[str, Any]]
 ) -> None:

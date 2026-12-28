@@ -97,14 +97,22 @@ tailscale serve --bg http://127.0.0.1:8484
 loopcaptain serve --host-name <machine>.<tailnet>.ts.net
 ```
 
-1. Open `https://<machine>.<tailnet>.ts.net` on the phone. Only your
-   tailnet's devices reach it; answers, notes and stops work as on the
-   laptop. "Add to Home Screen" keeps it one tap away.
-2. `--host-name` takes a plain name, no scheme, port or wildcard, and
+1. `serve` then prints a second address, the entry under that name:
+   `https://<machine>.<tailnet>.ts.net/enter?key=...`. Open it on the
+   phone; it sets the session cookie there, and answers, notes and stops
+   work as on the laptop. The name without the key shows the page that
+   says where the address is. "Add to Home Screen" keeps the board one
+   tap away while that board runs.
+2. The two printed addresses carry the same key, and it works once: the
+   board lets in the first browser that opens either, the phone or the
+   laptop, not both. The other needs a restart of `serve`, which locks
+   the first.
+3. `--host-name` takes a plain name, no scheme, port or wildcard, and
    may be given more than once. Without it the board refuses the name.
-3. Whoever can reach the name can steer your loops: share the machine
-   with nobody on the tailnet you would not hand the laptop.
-4. A sleeping laptop has no board, on any device.
+4. Only your tailnet's devices reach the name, and each still needs the
+   cookie. The key crosses the tailnet inside the address, so share the
+   machine with nobody there you would not hand the laptop.
+5. A sleeping laptop has no board, on any device.
 
 ## 6. The key your answers are signed with
 

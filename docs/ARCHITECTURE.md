@@ -1018,12 +1018,17 @@ chip. A repository moved to another folder loses its hidden entries, as it loses
 names to the ones the board answers to (`board_hosts` in
 `src/loopcaptain/board/app.py`). The board still binds `127.0.0.1`; a
 proxy on the same machine, such as `tailscale serve`, carries the
-phone's request to it. Pages, forms and the token work unchanged.
+phone's request to it. Pages, forms and the token work unchanged, and
+so does the session of section 28: `serve` prints the entry a second
+time under each added name (`named_entry_address`), since a cookie
+belongs to the host name the browser used. The address still works once
+(section 31), so one start of the board lets in the phone or the
+laptop, not both.
 
 **Why.** Checking and steering a loop from a phone is the most asked-for
 use away from the desk. The pages already fit a 390-pixel screen. A
 private network gives HTTPS and reaches only the person's devices,
-so the board needs no login of its own.
+and the session cookie holds there as it does on the laptop.
 
 **Rejected.** Binding `0.0.0.0`: the local network, a café's included,
 could steer. A public tunnel: the steering pages on the internet, which

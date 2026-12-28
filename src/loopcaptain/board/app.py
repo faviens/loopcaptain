@@ -826,6 +826,12 @@ def entry_address(port: int, session: Session) -> str:
     return f"http://{HOST}:{port}{session.entry_path}"
 
 
+def named_entry_address(name: str, session: Session) -> str:
+    """The same entry under a host name a proxy on this machine forwards: the address for the
+    browser that reaches the board by that name. The proxy is taken to serve HTTPS."""
+    return f"https://{name.strip().lower()}{session.entry_path}"
+
+
 def serve(port: int, session: Session, host_names: list[str] | tuple[str, ...] = ()) -> None:
     import uvicorn
 
