@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import io
+import itertools
 import json
 import os
 import ssl
@@ -24,7 +25,7 @@ import pytest
 from loopcaptain.board import steer
 from loopcaptain.board.discover import Config, find_repos
 from loopcaptain.board.steer import Runner
-from loopcaptain.notify.bridge import MAX_LABEL, MAX_TRIES, Bridge
+from loopcaptain.notify.bridge import KEEP, MAX_LABEL, MAX_TRIES, Bridge, read_memory
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
 from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
 from loopcaptain.protocol import store
@@ -1070,10 +1071,12 @@ def test_a_loop_that_waits_for_the_person_in_a_repository_watched_later_is_told(
 def test_unhiding_a_loop_that_ended_while_hidden_tells_nothing(
     scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
 ) -> None:
-    hidden = [scan / ".loops" / "scan"]
+    hidden: list[Path] = []
     settings = TelegramSettings(chats=frozenset({ME}))
     config = lambda: Config(repos=(scan,), hidden=tuple(hidden))  # noqa: E731
     bridge = Bridge(Bot(fake), settings, config, tmp_path / "state")
+    bridge.notify()  # shown and running: the bridge has seen it
+    hidden.append(scan / ".loops" / "scan")
     bridge.notify()
     helper.emit("scan", "round_finished", {"round": 2, "verdict": "done", "summary": "Closed."}, scan)
     assert bridge.notify() == 0
@@ -1082,6 +1085,25 @@ def test_unhiding_a_loop_that_ended_while_hidden_tells_nothing(
 
     assert bridge.notify() == 0
     assert fake.sent == []
+
+
+def test_a_loop_off_the_board_for_a_pass_is_not_seen_for_the_first_time_when_it_is_back(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    """Hiding a loop forgets it; a loop that is only not listed for a while (its folder away,
+    unwatched and watched again) was seen, and what it did meanwhile is news."""
+    watched = [scan]
+    settings = TelegramSettings(chats=frozenset({ME}))
+    bridge = Bridge(Bot(fake), settings, lambda: Config(repos=tuple(watched)), tmp_path / "state")
+    bridge.notify()
+    watched.clear()
+    assert bridge.notify() == 0
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "failed", "summary": "Broke."}, scan)
+
+    watched.append(scan)
+
+    assert bridge.notify() == 1
+    assert fake.sent[0]["text"].splitlines()[0] == "Market scan failed"
 
 
 def test_a_memory_that_lists_no_loops_seen_takes_those_on_the_board_as_seen(
@@ -1285,6 +1307,96 @@ def test_a_stop_button_of_a_message_that_arrives_a_round_late_stops_the_round_it
     assert fake.toasts[0].startswith("Stop sent.")
     assert [entry.kind for entry in store.read_inbox(scan, "scan")[0]] == ["stop"]
     assert sorted(bridge.memory.buttons) == sorted(buttons_of(fake.sent[0]))
+
+
+def test_a_message_kept_for_another_try_is_dropped_once_its_news_is_over(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.bot = Bot(Refusing(fake, "Market scan", BUSY))
+    with pytest.raises(TelegramError):
+        bridge.notify()
+    assert len(bridge.memory.drafts) == 1
+    helper.emit("scan", "question_closed", {"question": "price", "reason": "withdrawn"}, scan)
+
+    assert bridge.notify() == 0
+
+    assert not bridge.memory.drafts
+    assert fake.sent == []
+
+
+def test_news_that_is_over_is_remembered_as_sent_only_so_far_back(
+    scan: Path, tmp_path: Path, fake: FakeTelegram
+) -> None:
+    over = [f"0123456789abcdef/gone-{number}:failed:1:-" for number in range(KEEP + 50)]
+    (tmp_path / "state").mkdir()
+    memory = {"offset": 0, "sent": over, "started": True, "seen": []}
+    (tmp_path / "state" / "telegram.json").write_text(json.dumps(memory), encoding="utf-8")
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    bridge.notify()
+
+    assert bridge.memory.sent == tuple(over[-KEEP:])
+    assert read_memory(bridge.path).sent == tuple(over[-KEEP:])
+
+
+def answering(by_chat: dict[int, dict[str, Any]]) -> Callable[[str, dict[str, Any], float], dict[str, Any]]:
+    """A Telegram that answers each chat's message with what `by_chat` holds for it."""
+
+    def call(method: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        return by_chat[payload["chat_id"]]
+
+    return call
+
+
+def bridge_with_chats(scan: Path, tmp_path: Path, answers: tuple[dict[str, Any], ...]) -> Bridge:
+    by_chat = {ME + place: answer for place, answer in enumerate(answers)}
+    settings = TelegramSettings(chats=frozenset(by_chat), text="full")
+    return Bridge(Bot(answering(by_chat)), settings, lambda: Config(repos=(scan,)), tmp_path / "state")
+
+
+@pytest.mark.parametrize("answers", list(itertools.permutations([BUSY, BAD_REQUEST, GONE[0]])))
+def test_of_several_failures_one_that_may_pass_is_the_one_that_counts(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, answers: tuple[dict[str, Any], ...]
+) -> None:
+    """Whichever chat is asked first: while one chat may take the message later, all of it waits."""
+    ask(helper, scan)
+    bridge = bridge_with_chats(scan, tmp_path, answers)
+
+    with pytest.raises(TelegramError) as caught:
+        bridge.notify()
+
+    assert "Too Many Requests" in str(caught.value)
+    assert not caught.value.rejected and not caught.value.for_good
+    [draft] = bridge.memory.drafts.values()
+    assert draft["tries"] == 0 and "since" not in draft
+
+
+@pytest.mark.parametrize("answers", list(itertools.permutations([BAD_REQUEST, GONE[0]])))
+def test_a_message_one_chat_refuses_as_wrong_counts_as_refused_beside_a_chat_that_is_gone(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, answers: tuple[dict[str, Any], ...]
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_with_chats(scan, tmp_path, answers)
+
+    assert bridge.notify() == 0
+
+    [draft] = bridge.memory.drafts.values()
+    assert draft["tries"] == 1 and "since" not in draft
+
+
+@pytest.mark.parametrize("answer", GONE, ids=["blocked", "not found"])
+def test_a_chat_that_is_gone_is_waited_for_and_not_counted_as_a_refusal(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, answer: dict[str, Any]
+) -> None:
+    ask(helper, scan)
+    bridge = bridge_with_chats(scan, tmp_path, (answer,))
+
+    assert bridge.notify() == 0
+
+    [draft] = bridge.memory.drafts.values()
+    assert draft["tries"] == 0 and "since" in draft
 
 
 def test_with_no_chat_on_the_list_nothing_counts_as_told(
