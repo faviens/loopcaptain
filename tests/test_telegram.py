@@ -822,3 +822,49 @@ def test_a_long_last_line_keeps_the_link(
 
     assert len(fake.sent[0]["text"]) <= 4096
     assert fake.sent[0]["text"].endswith("https://box.example.ts.net/loop/some-repo/scan")
+
+
+# ---- several questions at once ----
+
+
+def ask_two(helper: types.ModuleType, scan: Path) -> None:
+    ask(helper, scan)
+    time.sleep(0.002)
+    helper.emit("scan", "question", {"round": 2, "id": "who", "text": "Who reads it?"}, scan)
+    time.sleep(0.002)
+    options = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    helper.emit("scan", "question", {"round": 2, "id": "ship", "text": "Ship it?", "options": options}, scan)
+
+
+def test_every_open_question_of_a_loop_gets_its_message(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask_two(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+
+    assert bridge.notify() == 3
+    assert bridge.notify() == 0
+    assert [message["text"].splitlines()[3] for message in fake.sent] == [
+        "Per seat or per site?",
+        "Who reads it?",
+        "Ship it?",
+    ]
+
+
+def test_a_question_that_is_not_the_first_can_be_answered_from_its_message(
+    scan: Path, tmp_path: Path, helper: types.ModuleType, fake: FakeTelegram
+) -> None:
+    ask_two(helper, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    yes = buttons_of(fake.sent[2])[0]
+
+    fake.press(ME, yes)
+    fake.say(ME, "The board of directors", reply_to=3)  # the second message
+    bridge.poll()
+
+    replies = [(entry.question, entry.choice, entry.text) for entry in store.read_inbox(scan, "scan")[0]]
+    assert replies == [("ship", "yes", "Yes"), ("who", None, "The board of directors")]
+    [view] = bridge.views()
+    assert view.state is not None and [question.id for question in view.state.questions] == ["price"]
+    assert bridge.notify() == 0  # the one still open was told already

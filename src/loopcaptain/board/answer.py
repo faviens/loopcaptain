@@ -36,9 +36,12 @@ def send_reply(
 
     `asked_at` and `question`, when given, say which asking the person saw, by its time and by
     its id: a reply to a question that has since closed, been asked again or been replaced is
-    refused rather than read as an answer to the new one.
+    refused rather than read as an answer to the new one. `question` may name any question that
+    is open, not only the one a page shows first: a loop may ask several side by side.
     """
     asked = state.question if state else None
+    if state and question:
+        asked = next((one for one in state.questions if one.id == question), None)
     if asked_at and (asked is None or asked.asked.isoformat() != asked_at):
         # Drawn for another asking: the loop has asked again, or something else, since.
         raise StoreError("Nothing was sent: the loop no longer asks the question this answered.")

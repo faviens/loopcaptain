@@ -23,7 +23,7 @@ from loopcaptain.board.answer import send_reply, send_stop
 from loopcaptain.board.discover import Config, LoopView, find_loop, load_loop
 from loopcaptain.board.overview import board_views, is_old
 from loopcaptain.board.steer import Runner, write_private
-from loopcaptain.notify.alerts import SETTLED, Alert, alert_of, alerts_of, to_send
+from loopcaptain.notify.alerts import SETTLED, Alert, alerts_of, alerts_of_loop, to_send
 from loopcaptain.notify.settings import TelegramSettings
 from loopcaptain.notify.telegram import MAX_CALLBACK_BYTES, Bot, Json, TelegramError
 from loopcaptain.protocol.state import OpenQuestion
@@ -291,10 +291,8 @@ class Bridge:
         if view is None:
             return "That loop is no longer on the board."
         news = action.get("news")
-        if news is not None:
-            now = alert_of(view)
-            if now is None or now.key != news:
-                return "Not sent: the loop has moved on since that message. Send /status."
+        if news is not None and news not in {alert.key for alert in alerts_of_loop(view)}:
+            return "Not sent: the loop has moved on since that message. Send /status."
         try:
             if action.get("do") == "stop":
                 return send_stop(view.repo, view.loop_id, view.state)

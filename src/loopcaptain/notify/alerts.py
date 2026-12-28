@@ -27,8 +27,6 @@ ALERT_TEXT: dict[str, str] = {
 }
 #: Statuses that end a loop: the first run of a channel records them without sending.
 SETTLED = frozenset({"done", "stopped", "capped", "failed"})
-#: An open question, whether the loop stands still for it ("waiting") or asked in passing ("asks").
-ASKING = frozenset({"waiting", "asks"})
 
 
 @dataclass(frozen=True)
@@ -39,10 +37,8 @@ class Alert:
     status: str
     key: str
     state: LoopState
-
-    @property
-    def question(self) -> OpenQuestion | None:
-        return self.state.question if self.status in ASKING else None
+    #: The open question this alert is about; None for news of the loop's status.
+    question: OpenQuestion | None = None
 
     @property
     def headline(self) -> str:
@@ -67,30 +63,43 @@ def heard_since_round_began(state: LoopState) -> bool:
     )
 
 
-def alert_of(view: LoopView) -> Alert | None:
+def alerts_of_loop(view: LoopView) -> list[Alert]:
+    """What there is to tell about one loop now: each open question, else where the loop stands."""
     state = view.state
     if state is None:
-        return None
+        return []
     where = f"{view.repo.key}/{view.loop_id}"
     last = state.last_round
     round_mark = last.number if last else 0
-    if state.question is not None and state.status not in SETTLED:
+    # A step that needs the person is shown as a question without being among the asked ones.
+    open_now = state.questions or ((state.question,) if state.question else ())
+    if open_now and state.status not in SETTLED:
         # One asking is one message, whether the loop then stands still for it or not, and
-        # whatever round it has reached since.
-        kind = "waiting" if state.status == "waiting" else "asks"
-        key = f"{where}:question:{question_mark(state.question)}"
-        return Alert(view.repo, view.loop_id, view.title, kind, key, state)
+        # whatever round it has reached since. Each open question has its own, as the loop may
+        # ask several side by side.
+        return [
+            Alert(
+                view.repo,
+                view.loop_id,
+                view.title,
+                "waiting" if state.status == "waiting" and question == state.question else "asks",
+                f"{where}:question:{question_mark(question)}",
+                state,
+                question,
+            )
+            for question in open_now
+        ]
     kind = "waits" if state.status == "waiting" else state.status
     if kind not in ALERT_TEXT or (kind == "waits" and heard_since_round_began(state)):
-        return None
+        return []
     # A round that went silent is told once, however often it wakes and goes silent again. An end
     # is told with its time: a round tried again that ends the same way a second time is news.
     ended = last.finished.isoformat() if last and last.finished and kind in SETTLED else "-"
-    return Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}:{ended}", state)
+    return [Alert(view.repo, view.loop_id, view.title, kind, f"{where}:{kind}:{round_mark}:{ended}", state)]
 
 
 def alerts_of(views: list[LoopView]) -> list[Alert]:
-    return [alert for alert in map(alert_of, views) if alert is not None]
+    return [alert for view in views for alert in alerts_of_loop(view)]
 
 
 def to_send(alerts: list[Alert], sent: frozenset[str], first_run: bool) -> list[Alert]:
