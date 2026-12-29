@@ -398,6 +398,32 @@ class Bridge:
             for mark in marks
         )
 
+    def put_off(self, key: str, kept: dict[str, str], due: datetime) -> bool:
+        """Whether the question still waits past `due`: a pause holds the loop, or held it for a
+        while, and the time a loop stands paused does not count toward a question's timeout. The
+        moment it runs out at now is remembered in place of `due`; while the pause lasts there is
+        none, and `due` is weighed again at the next pass."""
+        view = self.find(kept)
+        state = view.state if view else None
+        marks = marks_of(view.repo, view.loop_id) if view else ()
+        waits = next(
+            (
+                question
+                for question in (state.questions if state else ())
+                if any(f"{mark}:question:{question_mark(question)}" == key for mark in marks)
+            ),
+            None,
+        )
+        if waits is None:
+            return False
+        later = waits.gives_up
+        if later is not None and later <= due:
+            return False
+        if later is not None:
+            moved = {**self.memory.deadlines, key: {**kept, "due": later.isoformat()}}
+            self.save(replace(self.memory, deadlines=moved))
+        return True
+
     def tell_what_ran_out(self) -> None:
         """Say once, for each told question whose time has passed without an answer, that the loop
         went on. A question answered or closed in time is only forgotten."""
@@ -407,6 +433,8 @@ class Bridge:
             except ValueError:
                 due = None
             if due is not None and due > now():
+                continue
+            if due is not None and self.put_off(key, kept, due):
                 continue
             if due is not None and self.ran_out(key, kept, due):
                 self.tell_every_chat(ran_out_text(self.settings, kept, due))

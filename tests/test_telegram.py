@@ -29,6 +29,7 @@ from loopcaptain.notify.bridge import KEEP, MAX_LABEL, MAX_TRIES, Bridge, read_m
 from loopcaptain.notify.settings import TelegramSettings, add_chat, load_settings, parse_settings
 from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
 from loopcaptain.protocol import store
+from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.store import StoreError
 
 ME = 1001
@@ -1730,6 +1731,36 @@ def test_a_question_that_ran_out_to_its_default_is_said_once(
         "some-repo · round 2\n\nhttps://box.example.ts.net/loop/some-repo/scan"
     ]
     assert "reply_markup" not in fake.sent[1]
+
+
+def test_a_paused_loops_question_is_not_said_to_have_run_out_until_its_moved_deadline(
+    scan: Path, tmp_path: Path, fake: FakeTelegram, clock: Clock
+) -> None:
+    """The time a loop stands paused does not count toward a question's timeout, in a chat as on the pages."""
+    due = ask_with_a_deadline(clock, scan)
+    bridge = bridge_for(scan, tmp_path, fake)
+    bridge.notify()
+    clock.pass_(1)
+    pause = store.append_inbox(scan, "scan", "pause", keys=board_keys()).id
+    clock.write(scan, "inbox_read", {"ids": [pause]})
+
+    clock.pass_(20)  # twice the ten minutes, nineteen of them paused
+    bridge.notify()
+    assert not [message for message in fake.sent if "no answer came" in message["text"]]
+
+    resume = store.append_inbox(scan, "scan", "resume", keys=board_keys()).id
+    clock.write(scan, "inbox_read", {"ids": [resume]})
+    clock.pass_(8)  # one minute ran before the pause, nine are left after it
+    bridge.notify()
+    assert not [message for message in fake.sent if "no answer came" in message["text"]]
+
+    clock.pass_(2)
+    bridge.notify()
+    bridge.notify()
+
+    (told,) = [message["text"] for message in fake.sent if "no answer came" in message["text"]]
+    moved = due + timedelta(minutes=20)
+    assert told.startswith(f"Market scan: no answer came by {moved:%Y-%m-%d %H:%M} UTC.")
 
 
 def test_a_question_answered_before_its_deadline_is_not_said_to_have_run_out(
