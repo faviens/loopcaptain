@@ -29,6 +29,7 @@ from loopcaptain.board.discover import (
 )
 from loopcaptain.board.filters import place
 from loopcaptain.board.graph import columns, layout
+from loopcaptain.board.overview import TOWARD_CHARS
 from loopcaptain.board.steer import Runner
 from loopcaptain.cli import main as cli_main
 from loopcaptain.protocol import signing, store
@@ -311,6 +312,13 @@ def test_the_pulse_changes_when_the_loop_writes(
 def test_connect_page_serves_the_spec_for_copying(client: TestClient) -> None:
     assert "Loops protocol, version 1" in client.get("/connect").text
     assert client.get("/connect/LOOPS.md").text.startswith("# Loops protocol")
+
+
+def test_connect_page_counts_no_lines_of_the_helper(client: TestClient) -> None:
+    """A count printed on the page went stale as the helper grew: it said 60 for about 110 lines."""
+    page = client.get("/connect").text.split('<details class="standard">', 1)[0]
+
+    assert "a helper, standard library only" in page and re.search(r"helper of \d+ lines", page) is None
 
 
 def test_a_loop_with_a_broken_manifest_is_listed_as_unreadable(client: TestClient, scan: Path) -> None:
@@ -1627,7 +1635,7 @@ def test_the_stylesheet_wraps_long_labels_and_underlines_links_in_text(client: T
     underlined = re.search(r"main p a, main li a,[^{]*\.card a[^{]*\{ text-decoration: underline;", sheet)
 
     assert any("white-space: normal" in rule and "max-width: 100%" in rule for rule in choices)
-    assert wrapped is not None and "table.loops td.goal" in wrapped.group(0)
+    assert wrapped is not None and "table.loops td.name" in wrapped.group(0)
     assert underlined is not None and ".note a" in underlined.group(0)
 
 
@@ -1875,3 +1883,150 @@ def test_a_line_the_board_did_not_sign_settles_nothing(client: TestClient, scan:
     page = client.get("/loop/some-repo/scan?tab=findings").text
 
     assert "<b>Accept as is</b> sent" not in page and 'name="resolution" value="accepted"' in page
+
+
+# ---- the first page says what each loop works toward ----
+
+
+def test_a_row_of_the_overview_says_what_the_loop_works_toward(
+    client: TestClient, scan: Path, helper: types.ModuleType
+) -> None:
+    """A row gave status and figures, and the goal only in a column a phone drops: nothing said what came next."""
+    goal = "Find what five vendors charge.\nA second paragraph that is background."
+    helper.register("priced", {"title": "Priced", "brief": {"goal": goal}}, scan)
+    helper.emit("priced", "round_started", {"round": 1}, scan)
+    helper.emit("priced", "round_finished", {"round": 1, "verdict": "continue", "next": "Old step."}, scan)
+    helper.emit("priced", "round_started", {"round": 2}, scan)
+    helper.emit(
+        "priced",
+        "round_finished",
+        {"round": 2, "verdict": "continue", "next": "Ask the two vendors\nthat gave no price."},
+        scan,
+    )
+    helper.emit("priced", "round_started", {"round": 3}, scan)
+
+    page = client.get("/").text
+    row = page[page.index(">Priced<") :]
+    row = row[: row.index("</tr>")]
+
+    assert (
+        '<span class="toward" title="Find what five vendors charge.">Find what five vendors charge.</span>'
+        in row
+    )
+    assert (
+        '<span class="toward next" title="Ask the two vendors that gave no price.">'
+        "Next: Ask the two vendors that gave no price.</span>"
+    ) in row
+    assert "background" not in row and "Old step." not in row
+    assert "What it is for" not in page and 'class="goal"' not in row
+
+
+def test_a_rows_link_is_read_with_its_goal_and_next_step_and_a_long_next_step_is_cut(
+    client: TestClient, scan: Path, helper: types.ModuleType
+) -> None:
+    """A `next` of pages went into the row whole. A label of the title alone on the link took the
+    place of its content, so a screen reader no longer read the goal and the next step."""
+    helper.register("priced", {"title": "Priced", "brief": {"goal": "g" * 400}}, scan)
+    helper.emit("priced", "round_started", {"round": 1}, scan)
+    helper.emit("priced", "round_finished", {"round": 1, "verdict": "continue", "next": "n" * 5000}, scan)
+
+    page = client.get("/").text
+    row = page[page.index("<b>Priced</b>") :]
+    row = row[: row.index("</tr>")]
+    link = re.search(r'<a href="[^"]*/loop/some-repo/priced"([^>]*)>(.*?)</a>', page)
+
+    assert f'title="{"n" * (TOWARD_CHARS - 1)}…">Next: {"n" * (TOWARD_CHARS - 1)}…</span>' in row
+    assert f'title="{"g" * (TOWARD_CHARS - 1)}…"' in row and "n" * TOWARD_CHARS not in row
+    assert link is not None and "aria-label" not in link.group(1)
+    assert 'class="toward"' in link.group(2) and 'class="toward next"' in link.group(2)
+
+
+def test_a_row_without_a_goal_or_a_next_step_gets_no_empty_line(client: TestClient) -> None:
+    page = client.get("/").text
+
+    assert "Market scan" in page and 'class="toward' not in page
+
+
+def test_the_sentence_under_a_title_is_cut_to_one_line_with_an_ellipsis(client: TestClient) -> None:
+    sheet = client.get("/static/style.css").text
+    rule = re.search(r"table\.loops td\.name span\.toward \{[^}]*\}", sheet)
+
+    assert rule is not None
+    assert all(
+        part in rule.group(0)
+        for part in ("white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis")
+    )
+
+
+def test_on_a_phone_a_row_of_the_overview_is_stacked_instead_of_squeezed(client: TestClient) -> None:
+    """Six columns shared 356 px: the status lay over the rounds and a title broke inside its words."""
+    sheet = client.get("/static/style.css").text
+    phone = sheet[sheet.index("/* ---- a phone: a row of the loops table is stacked") :]
+    phone = phone[phone.index("@media (max-width: 640px) {") :]
+
+    assert re.search(r"table\.loops tbody tr:not\(\.project\) \{[^}]*display: flex; flex-wrap: wrap;", phone)
+    assert re.search(r"td\.name \{[^}]*flex: 0 0 100%;", phone)
+    assert "table.loops colgroup { display: none; }" in phone
+
+
+# ---- a round shows the commit it made and the checks it ran ----
+
+
+def test_a_round_shows_its_commit_whole_and_the_checks_it_ran(
+    client: TestClient, scan: Path, helper: types.ModuleType
+) -> None:
+    """The commit was cut to ten characters, the rest nowhere on the page, and a check stood only on the Items tab."""
+    commit = "3f9c2ab7d1e04c5f8a6b9d2e7c1f0a4b5d6e7f80"
+    helper.emit("scan", "check", {"item": "Tool A", "kind": "own trial", "result": "pass", "round": 1}, scan)
+    helper.emit(
+        "scan",
+        "check",
+        {
+            "item": "Tool B",
+            "kind": "price",
+            "result": "fail",
+            "who": "reader",
+            "finding": "No list price.",
+            "round": 2,
+        },
+        scan,
+    )
+    helper.emit("scan", "round_finished", {"round": 2, "verdict": "continue", "commit": commit}, scan)
+
+    second = client.get("/loop/some-repo/scan?tab=rounds&round=2").text
+    first = client.get("/loop/some-repo/scan?tab=rounds&round=1").text
+    sheet = client.get("/static/style.css").text
+
+    assert f'commit <code class="hash" title="{commit}">{commit}</code>' in second
+    assert re.search(
+        r"code\.hash \{[^}]*max-width: [^;]*10ch[^;]*; overflow: hidden; text-overflow: ellipsis", sheet
+    )
+    checks = second[second.index('<table class="checks">') :]
+    checks = checks[: checks.index("</table>")]
+    assert "Tool B" in checks and 'class="res fail"' in checks and "No list price." in checks
+    assert "reader" in checks and "Tool A" not in checks
+    assert "Tool A" in first[first.index('<table class="checks">') :] and 'class="res pass"' in first
+
+
+def test_a_round_without_a_commit_or_a_check_shows_neither(client: TestClient) -> None:
+    page = client.get("/loop/some-repo/scan?tab=rounds&round=2").text
+
+    assert "Round 2" in page and 'class="checks"' not in page and 'class="hash"' not in page
+
+
+def test_the_sentence_under_a_title_is_part_of_the_rows_link_and_lies_over_it(
+    client: TestClient, scan: Path, helper: types.ModuleType
+) -> None:
+    """The row's link is spread over the whole row, so a title beside it never showed under the pointer."""
+    helper.register("priced", {"title": "Priced", "brief": {"goal": "Find it."}}, scan)
+
+    page = client.get("/").text
+    sheet = client.get("/static/style.css").text
+    rule = re.search(r"table\.loops td\.name span\.toward \{[^}]*\}", sheet)
+
+    assert re.search(
+        r'<a href="[^"]*/loop/some-repo/priced"><b>Priced</b>'
+        r'<span class="toward" title="Find it.">Find it.</span></a>',
+        page,
+    )
+    assert rule is not None and "position: relative; z-index: 1;" in rule.group(0)
