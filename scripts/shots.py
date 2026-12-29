@@ -4,7 +4,9 @@ Writes the loops of `scripts/showcase.py` into a temporary folder, starts a boar
 alone and photographs five pages with headless Chrome: the overview, large, and four smaller views
 for a two-by-two grid. Corners are rounded in the picture itself, so they are round wherever it is
 shown. Nothing of this machine's own loops can appear: the board reads only the temporary folder,
-and the folder stands in for the home folder, so paths read `~/projects/...`. Each page is opened
+and the folder stands in for the home folder, so paths read `~/projects/...`. Nor can the folder of
+this checkout: the board is started as an installed package would be, so the Connect page prints
+`loopcaptain mcp` and not `uv run --project <the folder of whoever takes the pictures>`. Each page is opened
 through the address `serve` prints, so Chrome gets the board's cookie. Needs Chrome and
 Pillow (`make shots` brings Pillow); costs nothing. `make shots ONLY=connect` retakes the pictures
 whose name contains that word and leaves the others as they are.
@@ -52,6 +54,15 @@ PAGES = (
 SCHEMES = {"light": 1, "dark": 0}  # Blink's preferredColorScheme
 #: The one line `serve` prints before it serves: `open <address>   (<what it watches>)`.
 SERVE_LINE = re.compile(r"^open (http://\S+/enter\?key=\S+)")
+#: The board of the pictures: this script again, which serves as an installed package would.
+BOARD = [sys.executable, str(Path(__file__).resolve()), "--board"]
+
+
+def as_installed() -> None:
+    """Let the board print the commands of an installed package, which name no folder of this machine."""
+    from loopcaptain.board import app
+
+    app.checkout_of = lambda _folder: ""
 
 
 def entry_of(printed: str) -> str | None:
@@ -107,6 +118,8 @@ def photograph(address: str, target: Path, height: int, scheme: int) -> None:
             f"--blink-settings=preferredColorScheme={scheme}",
             f"--force-device-scale-factor={SCALE}",
             f"--screenshot={target}",
+            # A profile of its own, in the temporary folder: a Chrome the person has open is left alone.
+            f"--user-data-dir={target.parent / 'chrome'}",
             address,
         ],
         check=True,
@@ -121,7 +134,7 @@ def served_board(base: Path, env: dict[str, str]) -> Iterator[str]:
     printed = base / "serve.out"
     with printed.open("w") as out:
         board = subprocess.Popen(
-            [sys.executable, "-m", "loopcaptain.cli", "serve", "--port", str(PORT)],
+            [*BOARD, str(PORT)],
             env=env,
             stdout=out,
         )
@@ -161,5 +174,14 @@ def main(only: str = "") -> int:
     return 0
 
 
+def serve_as_installed(port: str) -> int:
+    from loopcaptain import cli
+
+    as_installed()
+    return cli.main(["serve", "--port", port])
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--board"]:
+        raise SystemExit(serve_as_installed(sys.argv[2]))
     raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else ""))
