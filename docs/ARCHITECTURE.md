@@ -733,7 +733,8 @@ picture (`served_board` in `scripts/shots.py`).
 **Why.** The address carries the key, and it does not stay in the
 terminal: it lands in the browser's history, in the scrollback, and in
 the transcript of any agent session that ran `make serve` for the
-person. Spent at first use, none of those copies lets anyone in. The
+person. Spent at first use, none of those copies lets anyone in; an
+address nobody has opened yet stays valid until the board stops. The
 cookie is not derived from the key, so a copy cannot be turned into a
 cookie by hand either.
 
@@ -896,22 +897,52 @@ whose key was made without a list (by the first version that made loop keys). A 
 until its helper is pasted again; `sig` goes with protocol 2. A process with the user's full
 file access reads the secret, as it read the one key.
 
-## 37. The phone reaches the board through a private network and a chat bridge
+## 37. The phone reaches the board through a private proxy, not a port of its own
 
-**Decision.** Two pieces, both kept: the board itself on the phone, served into the person's
-own tailnet by `tailscale serve` (`loopcaptain serve --host-name` names the host the board
-then answers to), and a Telegram bridge (`loopcaptain telegram`): long polling, buttons for
-the answers a question offers, every reply written to the inbox as a signed line. Neither is in
-a release yet; the real-device checks become rows in `.agent/DEFERRED_VERIFICATION.md` when
-the code lands.
+**Decision.** `loopcaptain serve --host-name <name>` adds plain host
+names to the ones the board answers to (`board_hosts` in
+`src/loopcaptain/board/app.py`). The board still binds `127.0.0.1`; a
+proxy on the same machine, such as `tailscale serve`, carries the
+phone's request to it. Pages, forms and the token work unchanged. Each
+added name has a session of its own (`named_sessions_for`): `serve`
+prints a second entry address with that name's key, the address works
+once as the laptop's does (section 31), and its cookie is marked
+`Secure`, since the proxy serves HTTPS. So the laptop and the phone
+each enter once, and the key or cookie of one host is refused on the
+other. The person carries the printed address to the phone; the board
+sends it nowhere. A device let in can do all the board does, Start
+included.
 
-**Why.** A person running loops wants to see where they stand and steer them when away from
-the laptop. The board answers only on 127.0.0.1 and asks for its session cookie, so the phone
-needs a private route to the board, or a channel that carries the steering for it.
+**Why.** A person running loops wants to see where they stand and
+steer them when away from the laptop. The pages already fit a
+390-pixel screen. A
+private network gives HTTPS and reaches only the person's devices,
+and the session cookie holds there as it does on the laptop. One key
+for both hosts let in whichever device came first and locked out the
+other until a restart.
 
-**Rejected.** A native phone app, email, SMS and Signal. A public tunnel: it would put the
-board, and the command it may start, on the internet. A push service is reached by the
-`notify` address of section 46, which only sends.
+**Rejected.** Binding `0.0.0.0`: the local network, a café's included,
+could steer. A public tunnel (`tailscale funnel` among them): the
+steering pages, and the command Start runs, on the internet, which
+then need a real login. A native app: a second codebase that excludes
+one of the two phone platforms and still needs a way to the laptop.
+Accepting any host: a web page that points its own name at this
+machine could then reach the board. One session for every host: a
+cookie belongs to the host name the browser used, so the second
+device could never enter. Email, SMS and Signal as the way to steer.
+A channel that carries questions and answers to the phone instead of
+the pages (a chat bridge) is a separate piece, not part of the board's
+pages; a push service such as ntfy is reached by the `notify` address
+of section 46, which only sends.
+
+**What it costs.** The entry address has to reach the phone by hand at
+every start of `serve`. An entry address that is printed and never
+opened stays valid until the board stops: section 31 spends an address
+at first use and adds no expiry, so a copy of an unopened one in a
+scrollback or a note lets in the first device that opens it under that
+name. `serve` says so beside the address. Not seen on a real phone and
+tailnet yet
+(`.agent/DEFERRED_VERIFICATION.md`).
 
 ## 38. The viewer opens the files a loop names, and no other
 

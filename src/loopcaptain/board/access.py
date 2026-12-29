@@ -4,8 +4,12 @@
 address sets a cookie and leads on to the clean address; every other request needs the cookie.
 The address works once: the first browser gets a cookie of its own random value, any later one
 nothing.
-The key lives in this process only, so a restart makes a new one. The address is relative, so
-it works the same under a host name a proxy on this machine forwards.
+The key lives in this process only, so a restart makes a new one.
+
+A host name the person adds (`serve --host-name`, for a proxy on this machine) has a session of
+its own: its own key, printed as its own address, and its own cookie, marked `Secure` since the
+proxy is taken to serve HTTPS. So the laptop and a second device each enter once, and the key or
+the cookie of one host is refused on the other.
 """
 
 from __future__ import annotations
@@ -38,6 +42,9 @@ class Session:
 
     key: str = field(default_factory=new_key, repr=False)
     cookie_name: str = COOKIE_NAME
+    #: Whether the cookie is marked `Secure`: for a host name a proxy serves over HTTPS, never for
+    #: the board's own address, which is plain HTTP on 127.0.0.1.
+    secure: bool = False
     cookie: str | None = field(default=None, repr=False)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 

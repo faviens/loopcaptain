@@ -60,6 +60,38 @@ def test_serve_says_in_one_line_where_the_board_is_and_what_it_watches(
     assert "1 repository with loops" in out and "config.yaml" in out
 
 
+def test_serve_prints_the_address_a_named_host_is_entered_by(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    served: list[dict[str, Any]],
+) -> None:
+    """A named host has a key of its own: the phone enters under its name, the laptop under the first line."""
+    config = tmp_path / "config.yaml"
+    config.write_text("repos: []\n", encoding="utf-8")  # a config that is there and sets no `notify:`
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+    port = free_port()
+
+    assert cli_main(["serve", "--port", str(port), "--host-name", "Box.tail1234.ts.net"]) == 0
+
+    first, second = capsys.readouterr().out.splitlines()
+    app = served[0]["app"]
+    key = app.state.session.key
+    named_key = app.state.named_sessions["box.tail1234.ts.net"].key
+    assert key != named_key
+    assert first.startswith(f"open http://127.0.0.1:{port}/enter?key={key} ")
+    assert f"box.tail1234.ts.net, open https://box.tail1234.ts.net/enter?key={named_key} " in second
+    assert key not in second
+    assert second.endswith("(works once: valid until first opened or until the board stops)")
+    phone = TestClient(app, base_url="https://box.tail1234.ts.net", follow_redirects=False)
+    laptop = TestClient(app, base_url=f"http://127.0.0.1:{port}", follow_redirects=False)
+    assert phone.get("/").status_code == 401
+    assert phone.get(f"/enter?key={named_key}").status_code == 303
+    assert phone.get("/").status_code == 200
+    assert laptop.get(f"/enter?key={key}").status_code == 303
+    assert laptop.get("/").status_code == 200
+
+
 def test_serve_makes_the_inbox_key_before_the_board_opens(
     tmp_path: Path, inbox_key: Path, monkeypatch: pytest.MonkeyPatch, served: list[dict[str, Any]]
 ) -> None:

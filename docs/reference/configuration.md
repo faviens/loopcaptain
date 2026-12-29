@@ -29,7 +29,7 @@ Absent by default: without it the board sends nothing anywhere. With it,
 a running board posts one message to the address when a loop of a watched
 repository asks a question, when a question ran out to its default, and
 when a loop fails, goes quiet, reaches a cap, stops short of its goal or
-ends. [Setup, section 6](../setup.md#6-be-told-when-a-loop-needs-you)
+ends. [Setup, section 7](../setup.md#7-be-told-when-a-loop-needs-you)
 says what a message holds and which receivers take it.
 
 The section is read from your own config only:

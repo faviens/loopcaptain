@@ -195,10 +195,18 @@ def port_is_free(port: int) -> bool:
     return True
 
 
-def serve_board(port: int) -> int:
+def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     """Say where the board is, then serve it until it is stopped."""
-    from loopcaptain.board.app import entry_address, serve, session_for
+    from loopcaptain.board.app import (
+        entry_address,
+        named_entry_address,
+        named_sessions_for,
+        serve,
+        session_for,
+    )
 
+    # A name that is not plain is refused before anything is printed.
+    named = named_sessions_for(port, host_names)
     if not port_is_free(port):
         raise StoreError(
             f"port {port} on {HOST} cannot be used: another board or program has it, or it is no port. "
@@ -208,9 +216,16 @@ def serve_board(port: int) -> int:
     board_keys()
     session = session_for(port)
     sys.stdout.write(f"open {entry_address(port, session)}   ({watched_line()})\n")
+    for name, door in named.items():
+        # A named host has a key and a cookie of its own, so a phone enters without spending the
+        # laptop's address. Until someone opens it, the address lets in whoever does.
+        sys.stdout.write(
+            f"on a device that reaches {name}, open {named_entry_address(name, door)}"
+            "   (works once: valid until first opened or until the board stops)\n"
+        )
     say(notify_lines())
     sys.stdout.flush()
-    serve(port, session)
+    serve(port, session, named)
     return 0
 
 
@@ -265,6 +280,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = commands.add_parser("serve", help="the board on 127.0.0.1")
     serve.add_argument("--port", type=int, default=8484, help="the port on 127.0.0.1, default 8484")
+    serve.add_argument(
+        "--host-name",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also answer to this host name, as a proxy such as `tailscale serve` forwards it; repeatable",
+    )
 
     validate = commands.add_parser("validate", help="check a repository's .loops folders")
     validate.add_argument("repo", type=Path, help="the repository whose .loops folders are checked")
@@ -731,7 +753,7 @@ def run_notify(args: argparse.Namespace) -> int:
 
 
 def run_serve(args: argparse.Namespace) -> int:
-    return serve_board(args.port)
+    return serve_board(args.port, args.host_name)
 
 
 #: One function per command the parser knows.

@@ -75,12 +75,25 @@ reaches a loop:
    first made the loop's key; the date a line claims counts for nothing.
    A process with the user's full file access can read all of these too.
 6. **The network:** the board listens on `127.0.0.1` only and answers only
-   to its own host name. No page loads anything from another origin.
-   Nothing is sent off the machine unless the person's own config
-   (`~/.config/loopcaptain/config.yaml`, or the file `LOOPCAPTAIN_CONFIG`
-   names) holds an address under `notify:`; the key is not read from a
-   `loopcaptain.local.yaml`, which a repository could ship. That address
-   is the one thing the board sends to, and only while `serve` runs: one
+   to its own host name and the names given with `--host-name`, for a
+   proxy on this machine such as `tailscale serve`. Every device that
+   reaches such a name can ask the board, and one that enters (item 7)
+   can do all the board does: read the pages, answer, pause, stop, and press
+   Start, which runs the loop's declared start command on the laptop.
+   Give `--host-name` only a name that a private network of your own
+   devices reaches. Never expose it publicly (`tailscale funnel`, a
+   public tunnel or a forwarded port): the entry key would then be all
+   that stands between the internet and a command on your machine. No
+   page loads anything from another origin. By itself the board sends
+   nothing off the machine. Two settings of the person's make it send.
+   With `--host-name`, the pages, and what they show of the watched
+   repositories, go to the devices let in under `--host-name`, through
+   that proxy, and nowhere else. With an address under `notify:`,
+   messages go to that address. It is read from the person's own config
+   only (`~/.config/loopcaptain/config.yaml`, or the file
+   `LOOPCAPTAIN_CONFIG` names), not from a `loopcaptain.local.yaml`,
+   which a repository could ship. That address is the one place the
+   board calls of its own accord, and only while `serve` runs: one
    POST per message when a
    watched loop asks, when a question ran out, and when a loop fails,
    goes quiet, reaches a cap, stops short or ends. Only `http` and
@@ -113,8 +126,19 @@ reaches a loop:
    address or a cookie from an earlier start is refused. Every form also
    carries a per-process token. The printed address works once: it lets
    one browser in, which stays in while that board runs, and is refused
-   after that, so a copy left in a history, a scrollback or a transcript
-   lets nobody in. Another browser needs a restart of `serve`.
+   after that. Once it has been opened, a copy left in a history, a
+   scrollback or a transcript lets nobody in. An address that was never
+   opened stays valid until that board stops; nothing else expires it,
+   so such a copy lets in the first browser that opens it on a host the
+   board answers to. Another browser needs a restart of `serve`. A name
+   given with `--host-name` has a session of its own: `serve` prints a
+   second address with a key of its own, which lets one browser in
+   under that name; its cookie is marked `Secure`. The key and the
+   cookie of one host are refused on the other. The named host's
+   address travels from the terminal to the other device by hand;
+   whoever reads it first on the way and reaches the name gets in
+   instead. Printed and not opened, it stays valid in the same way:
+   open it on your device soon after the start, or stop the board.
 8. **What that does not cover:** a process that runs as you and can read
    your terminal, your browser's cookie store or the board's memory can
    get in, as it can read the watched repositories and the board's keys

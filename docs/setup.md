@@ -85,7 +85,51 @@ loopcaptain serve --port 9000
    or a terminal multiplexer.
 5. Restart it after an upgrade.
 
-## 5. The key your answers are signed with
+## 5. On your phone
+
+The board never listens beyond 127.0.0.1. To open it on a phone, let a
+private network on this machine forward to it, such as
+[Tailscale](https://tailscale.com) with Serve and HTTPS certificates
+turned on for your tailnet, and Tailscale on the phone:
+
+```bash
+tailscale serve --bg http://127.0.0.1:8484
+loopcaptain serve --host-name <machine>.<tailnet>.ts.net
+```
+
+1. `serve` then prints a second line in its terminal, the entry under
+   that name with a key of its own:
+   `https://<machine>.<tailnet>.ts.net/enter?key=...`. The board does
+   not send it to the phone; you carry it there: copy it from the
+   terminal into something only your own devices read (a shared
+   clipboard, a note to yourself), or type it. Whoever opens it first
+   on a device that reaches the name is the one let in.
+2. Open it on the phone. It sets the session cookie there, and the
+   phone can then do all the laptop can: read, answer, send a note, pause,
+   stop, and press Start, which runs the loop's start command on the
+   laptop. The name without the key shows only the page that says
+   where the address is.
+3. Each printed address works once and by itself: the first line lets
+   the laptop's browser in, the second the phone's, and neither spends
+   the other. A second phone, or the phone again after its cookie is
+   gone, needs a restart of `serve`, which prints new addresses and
+   locks every browser let in before. "Add to Home Screen" keeps the
+   board one tap away only until then.
+4. `--host-name` takes a plain name, no scheme, port or wildcard, and
+   may be given more than once. Without it the board refuses the name.
+   The proxy has to listen on port 443, the one `tailscale serve` uses
+   by default: on any other port the browser sends the name with the
+   port, which the board refuses.
+5. Keep the name private. Only your tailnet's devices reach it, and
+   each still needs the cookie, but anyone the machine is shared with
+   there can try the address. Do not turn on `tailscale funnel` for
+   the board: that puts it, and the Start button, on the internet.
+6. The entry address expects HTTPS, as `tailscale serve` gives it: the
+   phone's cookie is marked `Secure` and a browser does not keep it
+   over plain HTTP.
+7. A sleeping laptop has no board, on any device.
+
+## 6. The key your answers are signed with
 
 The board signs every line it writes into a loop's `inbox.jsonl` with a
 key of that loop alone. The keys are files in the board's config folder,
@@ -118,7 +162,7 @@ from the board.
   <img alt="How steering reaches a loop: an answer or a stop is appended to the loop's inbox.jsonl as a line signed with that loop's own key, which the loop's helper checks before it acts; Start runs the loop's own commands.start without a shell, with a minimal environment that says where the keys are, and keeps its records in the state folder." src="assets/steer-light.svg">
 </picture>
 
-## 6. Be told when a loop needs you
+## 7. Be told when a loop needs you
 
 The board can post a message to one address of yours, so a question
 reaches you when the browser tab is closed. It is off until you set it,
@@ -184,8 +228,10 @@ loopcaptain notify --test     # sends one test message there
    all of a loop's text out and sends the loop's id, the repository,
    what happened and the link. `done: false` leaves out the message for
    a loop that ends.
-7. The link opens the board, which answers on this machine only: on a
-   phone the message tells you to go to the laptop. A send that fails is
+7. The link is the board's address on this machine, also where the
+   board runs with `--host-name`: on a phone the message tells you to go
+   to the laptop, or to the page you opened there under the board's name
+   (section 5). A send that fails is
    tried again a few times over a quarter of an hour, then dropped and
    noted in the board's log; the board itself is never held up by it. A
    later try says what the setting says then, and is not made once the

@@ -108,9 +108,10 @@ timed loop of an agent with a Stop hook needs no tool call at all:
    a watched repository only those the loop names; never `.git` or
    `.env*`, never a file whose name is on a block-list of key and
    credential names, and the content of text files only.
-   It copies nothing, and sends nothing anywhere unless the person sets
-   an address under `notify:` in the config: that address gets one
-   message when a loop asks, fails, goes quiet, reaches a cap, stops
+   It copies nothing and sends nothing anywhere, except the pages to a
+   device let in under `serve --host-name` and, where the person sets
+   an address under `notify:` in their own config, one message to that
+   address when a loop asks, fails, goes quiet, reaches a cap, stops
    short or ends (`loopcaptain notify --test` tries it). See
    [SECURITY.md](SECURITY.md).
 
