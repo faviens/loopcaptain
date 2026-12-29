@@ -15,7 +15,33 @@ show up on the board: two commands do it.
 
 `loopcaptain status` then says in a terminal where every watched loop
 stands, and the board shows the same with its rounds, its cost and a Stop
-button.
+button. `status --watch` prints it again every few seconds, and
+`status --json` prints one JSON object per loop for a script or a status
+bar.
+
+## What `status --json` prints
+
+One JSON object per line and loop, in the order `status` lists them.
+Without `--all`, hidden and finished loops are left out, as in the
+list `status` prints; a script that has to see every loop calls
+`status --json --all`. A key whose value is not known is there with
+`null`.
+
+| Key | Holds |
+|---|---|
+| `repo` | the repository's name on the board |
+| `loop` | the loop's id |
+| `path` | the loop's folder, `.loops/<loop-id>` with the full path of its repository |
+| `title` | the loop's title, its id where it has none |
+| `status` | `new`, `running`, `sleeping`, `stalled`, `paused`, `waiting`, `idle`, `done`, `stopped`, `capped` or `failed`, and `unreadable` for a loop whose files cannot be read |
+| `round` | the number of the last round |
+| `last_event` | when the loop wrote its last line, UTC, `2026-11-14T21:03:00Z` |
+| `question` | the question the loop waits with |
+| `tokens` | every token the loop reported, over all rounds |
+| `goal` | the first line of the loop's goal, cut at 300 characters |
+| `next` | what the last finished round said comes next, cut at 300 characters |
+| `hidden` | `true` for a loop taken off the first page with `hide` |
+| `error` | why the loop cannot be read |
 
 ## The loop
 
@@ -33,6 +59,7 @@ LOOP=ralph
 AGENT_CMD=${AGENT_CMD:?set AGENT_CMD to your agent command, reading the prompt on standard input}
 CHECK_CMD=${CHECK_CMD:-make test}
 MAX_ROUNDS=${MAX_ROUNDS:-20}
+PAUSE_EVERY=${PAUSE_EVERY:-30} # seconds between two looks into the inbox while paused
 
 mkdir -p ".loops/$LOOP" out
 cat > ".loops/$LOOP/loop.json" <<JSON
@@ -57,6 +84,18 @@ round=${round:-0}
 while true; do
   # What the person sent since the last round: only lines the board signed are printed.
   sent=$(loopcaptain inbox "$LOOP")
+  # A Pause holds the loop here until a Resume or a Stop. Every twentieth look it says that it
+  # is alive: silent for 45 minutes, a paused loop reads as gone.
+  looks=0
+  while ! grep -q '^stop' <<<"$sent" &&
+    [ "$(grep -E '^(pause|resume)' <<<"$sent" | tail -n 1 | cut -f1)" = pause ]; do
+    if [ $((looks % 20)) -eq 0 ]; then
+      loopcaptain emit "$LOOP" heartbeat text="Paused; it goes on at Resume."
+    fi
+    looks=$((looks + 1))
+    sleep "$PAUSE_EVERY"
+    sent+=$'\n'$(loopcaptain inbox "$LOOP")
+  done
   if grep -q '^stop' <<<"$sent"; then
     loopcaptain emit "$LOOP" loop_stopped stop_reason=person summary="Stopped from the board."
     exit 0
@@ -100,15 +139,20 @@ loopcaptain serve                             # the board; open the address it p
 ```
 
 On the board the loop shows each round with its two steps, the agent's
-output and the check's log as files to open, and a Stop button. Stop is
-taken before the next round starts. A note typed on the loop's page is
-handed to the agent with the next prompt, under "From the person".
+output and the check's log as files to open, and the Stop and Pause
+buttons. Stop is taken before the next round starts. Pause is taken
+there too: the loop finishes its round, starts no other and looks into
+its inbox every 30 seconds (`PAUSE_EVERY`) until you press Resume or
+Stop. A note typed on the loop's page, during a pause too, is handed to
+the agent with the next prompt, under "From the person".
 
 ## What the two commands print
 
 ```console
 $ loopcaptain inbox ralph
 reply	Leave the migration alone, fix the tests first.
+pause
+resume
 stop
 $ loopcaptain inbox ralph --json
 {"id": "...", "kind": "stop", "signed": true, "stale": false, ...}
