@@ -24,8 +24,8 @@ the MCP server. [Connect or build a loop](connect.md) has the steps.
 
 ## How do I stop or steer a running agent loop?
 
-Press Stop on the loop's page, answer its question with a button, or type
-a note for the next round. The board appends a signed line to the loop's
+Press Stop or Pause on the loop's page, answer its question with a
+button, or type a note for the next round. The board appends a signed line to the loop's
 `inbox.jsonl`; the loop reads it at the start of a round and acts on it.
 The signature lets the loop tell your line from one an agent wrote into
 the file. See [The board](board.md).
@@ -59,14 +59,20 @@ machine: `uv tool install loopcaptain`.
 ## Does anything leave my machine?
 
 Not unless you turn that on. The board listens on `127.0.0.1` only,
-loads nothing from another origin and sends nothing anywhere. It reads
-files in the repositories you tell it to watch and writes only the inbox
-lines you send. The one thing that sends is `loopcaptain telegram`, a
-separate command you run with a bot of your own: it tells your Telegram
-chat when a loop needs you, by default the loop's title, repository,
-round and status, with `text: full` the question too. Without it
-nothing leaves. The [threat model](security.md) says what the board
-reads, runs and writes, and what the bridge sends.
+loads nothing from another origin and sends nothing anywhere by itself.
+It reads files in the repositories you tell it to watch and writes only
+the inbox lines you send. Three things of yours make something leave.
+With an address under `notify:` in its config the board posts a short
+message there when a loop asks or stops short, and nothing else
+([Setup, section 6](setup.md#6-be-told-when-a-loop-needs-you)). Started
+with `--host-name`, it also answers a device of yours that reaches that
+name through a proxy on the machine and has opened the entry address:
+that device gets the pages, and with them what they show of your loops.
+And `loopcaptain telegram`, a separate command you run with a bot of
+your own, tells your Telegram chat when a loop needs you, by default the
+loop's title, repository, round and status, with `text: full` the
+question too. The [threat model](security.md) says what the board reads,
+runs, writes and sends, and what the bridge sends.
 
 ## How is this different from tracing and observability tools?
 

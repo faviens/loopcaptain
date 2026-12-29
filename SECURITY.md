@@ -79,14 +79,48 @@ reaches a loop:
    to its own host name and the names given with `--host-name`, for a
    proxy on this machine such as `tailscale serve`. Every device that
    reaches such a name can ask the board, and one that enters (item 7)
-   can do all the board does: read the pages, answer, stop, and press
+   can do all the board does: read the pages, answer, pause, stop, and press
    Start, which runs the loop's declared start command on the laptop.
    Give `--host-name` only a name that a private network of your own
    devices reaches. Never expose it publicly (`tailscale funnel`, a
    public tunnel or a forwarded port): the entry key would then be all
    that stands between the internet and a command on your machine. No
-   page loads anything from another origin. The board sends nothing
-   off the machine.
+   page loads anything from another origin. By itself the board sends
+   nothing off the machine. Two settings of the person's make it send;
+   the Telegram bridge is a process of its own (item 9).
+   With `--host-name`, the pages, and what they show of the watched
+   repositories, go to the devices let in under `--host-name`, through
+   that proxy, and nowhere else. With an address under `notify:`,
+   messages go to that address. It is read from the person's own config
+   only (`~/.config/loopcaptain/config.yaml`, or the file
+   `LOOPCAPTAIN_CONFIG` names), not from a `loopcaptain.local.yaml`,
+   which a repository could ship. That address is the one place the
+   board calls of its own accord, and only while `serve` runs: one
+   POST per message when a
+   watched loop asks, when a question ran out, and when a loop fails,
+   goes quiet, reaches a cap, stops short or ends. Only `http` and
+   `https` addresses are taken, `https` for every host but this machine;
+   no redirect is followed, every request has a timeout, and nothing is
+   taken back from the answer. The address may itself be a secret, as a
+   webhook's is: the board never logs or prints it and puts it on no
+   page, a failure is named by its kind, and `loopcaptain notify` shows
+   the host alone. Whoever can read the config can read the address.
+   A message carries words a loop wrote, which an agent may have chosen:
+   the loop's title, a question with its options and default, a round's
+   summary. They go out as plain text of bounded length, without
+   characters that do not show, to the receiver the person chose. With
+   `format: json`, which chat webhooks read as markup, `&`, `<` and `>`
+   in the message are escaped and `@everyone`, `@here`, `@channel` and
+   `@all` are broken by a blank that does not show, so a loop's words
+   cannot use the markup written with those characters or call everyone
+   by those four words. Nothing else is changed: an address a loop
+   writes, bare or as a Markdown link, may still be clickable in the
+   receiving chat, and a mention written another way still calls. With
+   `format: text` the words go as they are, and a receiver that renders
+   links or markup renders them.
+   `text: minimal` sends only the loop's id, the repository's folder
+   name, what happened and the board's address for the loop. What was
+   sent is remembered in the state folder as digests, naming no loop.
 7. **Who may use it:** every request, reading a page included, needs the
    session cookie that the address printed by `loopcaptain serve` sets;
    only the stylesheet, the script and the font are served without it.
@@ -94,15 +128,19 @@ reaches a loop:
    address or a cookie from an earlier start is refused. Every form also
    carries a per-process token. The printed address works once: it lets
    one browser in, which stays in while that board runs, and is refused
-   after that, so a copy left in a history, a scrollback or a transcript
-   lets nobody in. Another browser needs a restart of `serve`. A name
+   after that. Once it has been opened, a copy left in a history, a
+   scrollback or a transcript lets nobody in. An address that was never
+   opened stays valid until that board stops; nothing else expires it,
+   so such a copy lets in the first browser that opens it on a host the
+   board answers to. Another browser needs a restart of `serve`. A name
    given with `--host-name` has a session of its own: `serve` prints a
    second address with a key of its own, which lets one browser in
    under that name; its cookie is marked `Secure`. The key and the
    cookie of one host are refused on the other. The named host's
    address travels from the terminal to the other device by hand;
    whoever reads it first on the way and reaches the name gets in
-   instead.
+   instead. Printed and not opened, it stays valid in the same way:
+   open it on your device soon after the start, or stop the board.
 8. **What that does not cover:** a process that runs as you and can read
    your terminal, your browser's cookie store or the board's memory can
    get in, as it can read the watched repositories and the board's keys
@@ -113,9 +151,9 @@ reaches a loop:
    another web server on `127.0.0.1` that you open in the same browser
    receives the board's cookie while that board runs; the cookie, like the
    key, changes at each start.
-9. **Telegram, only when turned on:** nothing is sent off the machine
+9. **Telegram, only when turned on:** nothing is sent to Telegram
    unless `loopcaptain telegram` is run. That process, the bridge, is
-   separate from `serve`. It sends a message to the chats in
+   separate from `serve` and from the `notify` address of item 6. It sends a message to the chats in
    `telegram.chats` when a loop needs the person, and asks Telegram for
    presses and replies; Telegram never calls in.
    **What leaves:** Telegram can read every message. With

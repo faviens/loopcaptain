@@ -1,4 +1,5 @@
-"""The `loopcaptain` command: serve the board, check a folder, emit an event, run the MCP server."""
+"""The `loopcaptain` command: serve the board, check a folder, emit an event, run the MCP server,
+report an agent session's turns as its Stop hook."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import json
 import os
 import socket
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from importlib.metadata import version as package_version
@@ -14,7 +16,9 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
-from loopcaptain.agents import agent, agents, checkout_of, markdown
+from loopcaptain import hook
+from loopcaptain.agents import HOOK_AGENTS, agent, agents, checkout_of, hook_settings, markdown
+from loopcaptain.board import notify
 from loopcaptain.board.access import HOST
 from loopcaptain.board.discover import (
     CONFIG_ENV,
@@ -27,11 +31,12 @@ from loopcaptain.board.discover import (
     find_repos,
     load_all,
     load_config,
+    own_config,
     put_aside,
     survey,
 )
-from loopcaptain.board.filters import ago
-from loopcaptain.board.overview import GROUPS, group_of
+from loopcaptain.board.filters import ago, tokens
+from loopcaptain.board.overview import GROUPS, group_of, toward
 from loopcaptain.protocol import spec_text, store
 from loopcaptain.protocol.doctor import examine
 from loopcaptain.protocol.models import EVENT_NAMES, FOLDER, AnyEvent, InboxEntry, Manifest, now
@@ -39,6 +44,8 @@ from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.store import StoreError
 from loopcaptain.protocol.validate import before_writing, validate_report
 
+#: The longest wait `status --watch` takes between two prints: a day, in seconds.
+LONGEST_WATCH_S = 86_400
 #: This repository's folder, for the MCP command a checkout prints; an installed package has none.
 CHECKOUT = Path(__file__).resolve().parents[2]
 
@@ -211,11 +218,12 @@ def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     sys.stdout.write(f"open {entry_address(port, session)}   ({watched_line()})\n")
     for name, door in named.items():
         # A named host has a key and a cookie of its own, so a phone enters without spending the
-        # laptop's address.
+        # laptop's address. Until someone opens it, the address lets in whoever does.
         sys.stdout.write(
             f"on a device that reaches {name}, open {named_entry_address(name, door)}"
-            "   (works once, on that device)\n"
+            "   (works once: valid until first opened or until the board stops)\n"
         )
+    say(notify_lines())
     sys.stdout.flush()
     serve(port, session, named)
     return 0
@@ -268,6 +276,48 @@ def run_telegram(args: argparse.Namespace) -> int:
     sys.stdout.write(f"telling {len(settings.chats)} chat(s) about your loops; Ctrl-C ends it\n")
     bridge.run()
     return 0
+
+
+def notify_lines() -> list[str]:
+    """Where the board sends its messages, the address shown as its host alone; nothing where
+    no address is set."""
+    try:
+        settings = notify.read_settings(own_config())
+    except (StoreError, notify.NotifyError) as error:
+        return [*set_aside_warnings(), f"notify: off, the setting is refused: {error}"]
+    if settings is None:
+        return set_aside_warnings()
+    end = "" if settings.done else ", the end of a loop not sent"
+    return [
+        *set_aside_warnings(),
+        f"notify: {notify.masked(settings.url)} ({settings.format} body, {settings.text} text{end})",
+    ]
+
+
+def set_aside_warnings() -> list[str]:
+    """A warning where the config of this folder holds a `notify:` key: it is read only from the
+    person's own config, so a repository cannot ship an address. The file is named, never the address."""
+    ignored = notify.set_aside()
+    if ignored is None:
+        return []
+    return [
+        f"warning: `notify:` in {ignored.name} is not read; "
+        f"set it in {as_written(config_target())}, or in the file {CONFIG_ENV} names"
+    ]
+
+
+def seconds_above_zero(text: str) -> float:
+    """How long `status --watch` waits between two prints: a wait of none would print without a
+    pause, and one below zero or longer than the clock can keep ends in a fault. A day is the most."""
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds <= LONGEST_WATCH_S:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a number of seconds above 0 and at most {LONGEST_WATCH_S} (a day)"
+        )
+    return seconds
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -328,6 +378,20 @@ def build_parser() -> argparse.ArgumentParser:
     unwatch.add_argument("path", type=Path, help="the folder to take off, however the config spells it")
     status = commands.add_parser("status", help="where every watched loop stands, in a terminal")
     status.add_argument("--all", action="store_true", help="hidden and finished loops too")
+    status.add_argument(
+        "--json",
+        action="store_true",
+        help="every loop as a JSON line, for a script or a status bar; "
+        "hidden and finished loops are left out unless --all is given",
+    )
+    status.add_argument(
+        "--watch",
+        type=seconds_above_zero,
+        nargs="?",
+        const=4.0,
+        metavar="SECONDS",
+        help="print again every SECONDS, 4 where none is given, until Ctrl-C",
+    )
     inbox = commands.add_parser(
         "inbox", help="what the person sent a loop since the last call, one line each, for a loop in shell"
     )
@@ -345,6 +409,14 @@ def build_parser() -> argparse.ArgumentParser:
         one_loop = commands.add_parser(name, help=about)
         one_loop.add_argument("repo", type=Path, help="the repository the loop lives in")
         one_loop.add_argument("loop", help="the loop's id, the name of its folder in .loops/")
+
+    helper = commands.add_parser("helper", help="print the helper a Python loop pastes, loops.py")
+    helper.add_argument(
+        "--write",
+        type=Path,
+        metavar="PATH",
+        help="write it to this file, or as loops.py into this folder, replacing an earlier copy",
+    )
 
     demo = commands.add_parser(
         "demo", help="write the example loop into a folder and watch it; costs nothing"
@@ -364,6 +436,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mcp_config.add_argument("--markdown", action="store_true", help="print the page for every agent")
 
+    hook_cmd = commands.add_parser(
+        "hook",
+        help="report a turn of an agent session as a round and hand it what you sent; an agent runs this "
+        "as its Stop hook, with the hook's JSON on standard input",
+    )
+    hook_cmd.add_argument("event", choices=["stop"], help="the hook event it is run for: stop")
+    hook_cmd.add_argument("--loop", default="", help="the loop's id; default: one made from the session id")
+    hook_cmd.add_argument("--title", default="", help="the loop's title, set when the loop is first written")
+    hook_cmd.add_argument("--goal", default="", help="the loop's goal, set when the loop is first written")
+
+    hook_config = commands.add_parser(
+        "hook-config", help="the settings that make one coding agent run the hook"
+    )
+    hook_config.add_argument("agent", nargs="?", default="", help=", ".join(HOOK_AGENTS))
+    hook_config.add_argument(
+        "--checkout", default=checkout_of(CHECKOUT), help="the folder of this repository, if run from one"
+    )
+
+    notify_cmd = commands.add_parser(
+        "notify", help="say where the board sends its messages, the address shown as its host alone"
+    )
+    notify_cmd.add_argument("--test", action="store_true", help="send one test message to that address")
+
     commands.add_parser("spec", help="print LOOPS.md, the protocol to paste into a loop")
     commands.add_parser("mcp", help="run the MCP server on stdio")
 
@@ -377,7 +472,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    given = sys.argv[1:] if argv is None else argv
+    try:
+        args = build_parser().parse_args(given)
+    except SystemExit as refused:
+        if given[:1] == ["hook"] and refused.code:
+            return 0  # exit code 2 from a Stop hook would make the agent go on; the parser has said why
+        raise
     try:
         return COMMANDS[args.command](args)
     except StoreError as error:
@@ -394,7 +495,7 @@ def say(lines: list[str]) -> None:
 
 
 def run_validate(args: argparse.Namespace) -> int:
-    report = validate_report(args.repo.expanduser().resolve())
+    report = validate_report(args.repo.expanduser().resolve(), args.repo.expanduser())
     problems = report.problems + (report.warnings if args.strict else [])
     warnings = [] if args.strict else report.warnings
     say([f"problem: {line}" for line in problems] + [f"warning: {line}" for line in warnings])
@@ -458,11 +559,17 @@ def run_unhide(args: argparse.Namespace) -> int:
     return 0
 
 
-def status_lines(views: list[LoopView], *, everything: bool) -> list[str]:
-    """One line per loop, what needs the person first: status, where, round, last line, what it asks."""
+def shown_first(views: list[LoopView], *, everything: bool) -> list[LoopView]:
+    """The loops a status shows, what needs the person first."""
     order = list(GROUPS)
     kept = [view for view in views if everything or group_of(view) not in ("hidden", "finished")]
     kept.sort(key=lambda view: (order.index(group_of(view)), view.repo.key, view.loop_id))
+    return kept
+
+
+def status_lines(views: list[LoopView], *, everything: bool) -> list[str]:
+    """One line per loop, what needs the person first: status, where, round, last line, tokens, question."""
+    kept = shown_first(views, everything=everything)
     width = max((len(f"{view.repo.key}/{view.loop_id}") for view in kept), default=0)
     lines = []
     for view in kept:
@@ -475,15 +582,46 @@ def status_lines(views: list[LoopView], *, everything: bool) -> list[str]:
         parts = [
             f"round {last.number}" if last else "no round",
             ago(state.last_event),
+            f"{tokens(state.tokens)} tokens" if state.tokens else "",
             " ".join(told.split()),
         ]
         lines.append(f"{state.status:10}  {name:{width}}  " + "  ".join(part for part in parts if part))
     return lines
 
 
-def run_status(args: argparse.Namespace) -> int:
+def status_rows(views: list[LoopView], *, everything: bool) -> list[str]:
+    """The same loops in the same order as `status_lines`, each as one JSON object."""
+    rows = []
+    for view in shown_first(views, everything=everything):
+        state = view.state
+        last = state.last_round if state else None
+        stamp = state.last_event if state else None
+        aim = toward(view)
+        row = {
+            "repo": view.repo.key,
+            "loop": view.loop_id,
+            "path": str(store.loop_dir(view.repo.path, view.loop_id)),
+            "title": view.title,
+            "status": state.status if state else "unreadable",
+            "round": last.number if last else None,
+            "last_event": stamp.strftime("%Y-%m-%dT%H:%M:%SZ") if stamp else None,
+            "question": state.question.text if state and state.question else None,
+            "tokens": state.tokens if state else None,
+            "goal": aim.goal or None,
+            "next": aim.next or None,
+            "hidden": view.hidden,
+            "error": view.error or None,
+        }
+        rows.append(json.dumps(row, ensure_ascii=False))
+    return rows
+
+
+def print_status(args: argparse.Namespace) -> None:
     config = load_config()
     views = [replace(view, hidden=put_aside(config, view.repo, view.loop_id)) for view in load_all(config)]
+    if args.json:
+        say(status_rows(views, everything=args.all))
+        return
     lines = status_lines(views, everything=args.all)
     waiting = sum(1 for view in views if not view.hidden and view.state and view.state.question)
     left_out = len(views) - len(lines)
@@ -494,7 +632,21 @@ def run_status(args: argparse.Namespace) -> int:
             + (f", {left_out} hidden or finished not shown (--all)" if left_out else "")
         ]
     )
-    return 0
+
+
+def run_status(args: argparse.Namespace) -> int:
+    if args.watch is None:
+        print_status(args)
+        return 0
+    try:
+        while True:
+            if not args.json and sys.stdout.isatty():
+                sys.stdout.write("\033[H\033[2J")  # a terminal is drawn anew; a pipe gets the lines on
+            print_status(args)
+            sys.stdout.flush()
+            time.sleep(args.watch)
+    except KeyboardInterrupt:
+        return 0
 
 
 def run_inbox(args: argparse.Namespace) -> int:
@@ -522,6 +674,21 @@ def run_inbox(args: argparse.Namespace) -> int:
         sys.stderr.write(
             f"loopcaptain: {len(entries) - len(good)} entry(ies) left out: {why}; --json shows them\n"
         )
+    return 0
+
+
+def run_helper(args: argparse.Namespace) -> int:
+    from loopcaptain.demo import helper_source
+
+    if args.write is None:
+        sys.stdout.write(helper_source())
+        return 0
+    target = args.write.expanduser()
+    if target.is_dir():
+        target = target / "loops.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(helper_source(), encoding="utf-8")
+    say([f"the helper is in {target}"])
     return 0
 
 
@@ -563,6 +730,39 @@ def run_mcp_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_hook(args: argparse.Namespace) -> int:
+    """An agent's Stop hook. It always exits 0, and prints nothing on a fault: to both agents that
+    means "no decision", so a session ends its turn as it would without the hook. Any other exit
+    code is shown as a failed hook, and 2 makes the agent go on with standard error as its
+    instruction; a board that cannot be written to must never do that to a session."""
+    try:
+        if sys.stdin.isatty():
+            raise StoreError("an agent runs this as its Stop hook, with the hook's JSON on standard input")
+        answer = hook.stop(sys.stdin.read(), loop=args.loop, title=args.title, goal=args.goal)
+    except Exception as error:  # whatever went wrong here is not the session's to pay for
+        named = (
+            f"{error.filename}: {error.strerror}" if isinstance(error, OSError) and error.filename else error
+        )
+        sys.stderr.write(f"loopcaptain hook: {' '.join(str(named).split()) or type(error).__name__}\n")
+        return 0
+    sys.stderr.write("".join(f"loopcaptain hook: {note}\n" for note in answer.notes))
+    if answer.output:
+        say([answer.output])
+    return 0
+
+
+def run_hook_config(args: argparse.Namespace) -> int:
+    if not args.agent:
+        say([f"{key:12} {name}" for key, name in HOOK_AGENTS.items()])
+        return 0
+    try:
+        settings = hook_settings(args.agent, args.checkout)
+    except KeyError as error:
+        raise StoreError(str(error.args[0])) from error
+    say([settings, "", "then show the repository on the board: loopcaptain watch <repository>"])
+    return 0
+
+
 def run_spec(args: argparse.Namespace) -> int:
     sys.stdout.write(spec_text())
     return 0
@@ -577,6 +777,34 @@ def run_mcp(args: argparse.Namespace) -> int:
         raise StoreError(f"the MCP server needs the extra, which is not installed. {MCP_EXTRA}") from error
 
     serve_stdio()
+    return 0
+
+
+def run_notify(args: argparse.Namespace) -> int:
+    """What `notify:` is set to, and with `--test` one message sent there. The address is a secret
+    of the person's: only its host is printed, and a failure is named by its kind."""
+    try:
+        settings = notify.read_settings(own_config())
+    except notify.NotifyError as error:
+        raise StoreError(f"the `notify:` setting is refused: {error}") from None
+    if settings is None:
+        where = as_written(config_target())
+        say(
+            [
+                *set_aside_warnings(),
+                f"no `notify:` address is set in {where}; the board sends nothing anywhere",
+            ]
+        )
+        return 1 if args.test else 0
+    if not args.test:
+        say([*notify_lines(), "`loopcaptain notify --test` sends one test message there"])
+        return 0
+    try:
+        notify.post(settings, notify.sample_text())
+    except notify.NotifyError as error:
+        sys.stderr.write(f"loopcaptain: not sent: {error}\n")
+        return 1
+    say([*set_aside_warnings(), f"sent to {notify.masked(settings.url)}"])
     return 0
 
 
@@ -597,11 +825,15 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "inbox": run_inbox,
     "hide": run_hide,
     "unhide": run_unhide,
+    "helper": run_helper,
     "demo": run_demo,
     "mcp-config": run_mcp_config,
+    "hook": run_hook,
+    "hook-config": run_hook_config,
     "spec": run_spec,
     "mcp": run_mcp,
     "telegram": run_telegram,
+    "notify": run_notify,
 }
 
 

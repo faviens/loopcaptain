@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -28,6 +28,7 @@ from loopcaptain.protocol.models import (
     Option,
     Question,
     QuestionClosed,
+    QuestionEnd,
     RoundFinished,
     RoundStarted,
     StepError,
@@ -42,12 +43,28 @@ STALE_AFTER = timedelta(minutes=45)
 #: How far ahead of the reader's clock a line may be stamped and still count as a sign of life.
 CLOCK_SKEW = timedelta(minutes=5)
 
-#: Stop reasons that mean a limit of the loop's own was reached.
+#: The two kinds of inbox line that hold a loop and let it go on.
+PAUSE_WORDS = frozenset({"pause", "resume"})
+
+#: Stop reasons that mean a limit of the loop's own was reached; `cost_cap` is the token cap's too.
 CAP_REASONS = frozenset({"round_cap", "cost_cap", "runtime_cap"})
 
 Status = Literal[
-    "new", "running", "sleeping", "stalled", "waiting", "idle", "done", "stopped", "capped", "failed"
+    "new",
+    "running",
+    "sleeping",
+    "stalled",
+    "paused",
+    "waiting",
+    "idle",
+    "done",
+    "stopped",
+    "capped",
+    "failed",
 ]
+#: The statuses a pause the loop took turns into `paused` while the loop shows life: every one in
+#: which the loop may still go on.
+HELD_STATUSES = frozenset({"new", "running", "sleeping", "stalled", "waiting", "idle"})
 RunStatus = Literal["running", "ok", "failed", "skipped"]
 
 #: What each status means, shown as a tooltip and in the legend.
@@ -56,11 +73,12 @@ STATUS_TEXT: dict[str, str] = {
     "running": "a round is under way",
     "sleeping": "between rounds, and said when it is back",
     "stalled": "a round began and has been silent for a while",
+    "paused": "took your pause and stands still until you send Resume",
     "waiting": "waiting for your answer",
     "idle": "the last round said continue; nothing is running",
     "done": "the loop says it is done",
     "stopped": "stopped on request",
-    "capped": "reached one of its caps: rounds, runtime or cost",
+    "capped": "reached one of its caps: rounds, runtime, cost or tokens",
     "failed": "the last round failed",
 }
 
@@ -183,6 +201,16 @@ class RoundState:
 
 
 @dataclass(frozen=True)
+class ClosedQuestion:
+    """A question the loop ended itself with `question_closed`: which asking, when, and why."""
+
+    id: str | None
+    asked: datetime
+    closed: datetime
+    reason: QuestionEnd
+
+
+@dataclass(frozen=True)
 class OpenQuestion:
     text: str
     asked: datetime
@@ -195,6 +223,10 @@ class OpenQuestion:
     needs_person: bool = False
     #: What the loop goes on with without an answer: an option's id, or a sentence.
     default: str = ""
+    #: How long the loop was paused since it asked: that time does not count towards the timeout.
+    stood: timedelta = timedelta(0)
+    #: The loop is paused now: the timeout does not run.
+    held: bool = False
 
     @property
     def default_text(self) -> str:
@@ -204,10 +236,10 @@ class OpenQuestion:
     @property
     def gives_up(self) -> datetime | None:
         """When a blocking loop stops waiting and goes on without the answer."""
-        if not (self.blocks and self.timeout_s):
+        if not (self.blocks and self.timeout_s) or self.held:
             return None
         try:
-            return self.asked + timedelta(seconds=self.timeout_s)
+            return self.asked + timedelta(seconds=self.timeout_s) + self.stood
         except OverflowError:
             return None  # a wait longer than the calendar: the loop never gives up
 
@@ -269,6 +301,9 @@ class LoopState:
     #: Every question the loop asked that is still open, in the order asked; `question` is the
     #: one the person is shown first.
     questions: tuple[OpenQuestion, ...] = ()
+    #: Every asking the loop ended itself, in the order it ended them. No page shows these: a
+    #: reader of the state tells from them a question that was closed from one that ran out.
+    closed_questions: tuple[ClosedQuestion, ...] = ()
     inbox: tuple[InboxState, ...] = ()
     items: tuple[ItemState, ...] = ()
     last_event: datetime | None = None
@@ -282,6 +317,9 @@ class LoopState:
     last_line: str = ""
     #: The latest `loop_started`, for a loop that says when its process starts.
     start: StartState | None = None
+    #: Something says the loop is there: a process the board started, a line within the stale
+    #: window, or its own word for when it is back. What a pause is held on.
+    shows_life: bool = False
 
     @property
     def last_round(self) -> RoundState | None:
@@ -335,6 +373,25 @@ class LoopState:
         return any(item.entry.kind == "stop" and not item.read and item.trusted for item in self.inbox)
 
     @property
+    def untaken_word(self) -> str:
+        """The person's last word on pausing that the loop has not taken: "pause", "resume" or ""."""
+        words = (
+            item.entry.kind
+            for item in reversed(self.inbox)
+            if item.entry.kind in PAUSE_WORDS and not item.read and item.trusted
+        )
+        return next(words, "")
+
+    @property
+    def pause_requested(self) -> bool:
+        """A pause was sent and the loop has not taken it, nor did a resume after it take it back."""
+        return self.untaken_word == "pause"
+
+    @property
+    def resume_requested(self) -> bool:
+        return self.untaken_word == "resume"
+
+    @property
     def check_kinds(self) -> tuple[str, ...]:
         kinds: list[str] = []
         for item in self.items:
@@ -363,16 +420,34 @@ def fold(
     question and request no stop: an agent of the loop may have written them.
     """
     manifest = countable_manifest(manifest)
+    trusted = [entry for entry in inbox if entry.id not in untrusted]
+    # The person's words on pausing, in the order sent: the loop takes them with `inbox_read`.
+    words = [entry for entry in trusted if entry.kind in PAUSE_WORDS]
+    held = False
+    # When the pause that holds the loop was taken, and the pauses that are over: from, until.
+    held_since: datetime | None = None
+    pauses: list[tuple[datetime, datetime]] = []
     rounds: dict[int, RoundState] = {}
     items: dict[str, ItemState] = {}
     read_ids: set[str] = set()
     asked: list[Question] = []
+    closed: list[ClosedQuestion] = []
     ended: LoopStopped | None = None
     expected: datetime | None = None
     start: StartState | None = None
 
     for event in events:
         start = count_start(start, event)
+        if isinstance(event, InboxRead):
+            # The last pause or resume among the entries taken decides: both at once is no pause.
+            held = next((w.kind == "pause" for w in reversed(words) if w.id in event.ids), held)
+        elif isinstance(event, RoundStarted | StepStarted | LoopStarted):
+            # It went on: a loop written before these kinds takes every line and acts on those it knows.
+            held = False
+        if held and held_since is None:
+            held_since = event.ts
+        elif not held and held_since is not None:
+            pauses, held_since = [*pauses, (held_since, event.ts)], None
         if isinstance(event, RoundStarted):
             ended = None
             expected = None  # a new round is its own sign of life; an older promise is spent
@@ -406,6 +481,7 @@ def fold(
             # It names the question it closes; without a name it closes the latest.
             named = [q for q in asked if q.id == event.question] if event.question else asked[-1:]
             asked = [q for q in asked if q not in named[-1:]]
+            closed += [ClosedQuestion(q.id, q.ts, event.ts, event.reason) for q in named[-1:]]
         elif isinstance(event, Check):
             item = items.get(event.item, ItemState(event.item))
             check = CheckState(
@@ -422,10 +498,15 @@ def fold(
             expected = promise(event.next_at, event.ts, at) or expected
 
     ordered = tuple(rounds[n] for n in sorted(rounds))
-    trusted = [entry for entry in inbox if entry.id not in untrusted]
-    questions = open_questions(asked, trusted, at)
-    question = shown_first(questions) or needs_person(ordered, trusted)
     last_event = max((event.ts for event in events if event.ts <= at + CLOCK_SKEW), default=None)
+    # A pause holds for as long as the loop shows life: a process the board started, a line within
+    # the stale window, or the loop's own word for when it is back. A loop that took a pause in its
+    # last read and ended, or died while it stood still, writes nothing more and reads as it would
+    # without the pause.
+    promised = expected is not None and at <= later(expected, STALE_AFTER)
+    shows_life = process_alive or promised or (last_event is not None and at - last_event <= STALE_AFTER)
+    questions = open_questions(asked, trusted, at, pauses, held and shows_life)
+    question = shown_first(questions) or needs_person(ordered, trusted)
     declared = {step.id for step in manifest.steps}
     undeclared: list[str] = []
     for round_ in ordered:
@@ -435,6 +516,8 @@ def fold(
     status = status_of(manifest, ordered, question, last_event, at, process_alive, expected)
     if status == "idle" and start is not None and start.used_up:
         status = "capped"
+    if held and shows_life and status in HELD_STATUSES:
+        status = "paused"
     if ended is not None and not process_alive and not (ordered and ordered[-1].running):
         status = ended_status(ended)
     return LoopState(
@@ -443,6 +526,7 @@ def fold(
         status=status,
         question=question,
         questions=tuple(questions),
+        closed_questions=tuple(closed),
         inbox=tuple(InboxState(entry, entry.id in read_ids, entry.id not in untrusted) for entry in inbox),
         items=tuple(items.values()),
         last_event=last_event,
@@ -451,6 +535,7 @@ def fold(
         expected=expected,
         last_line=describe(events[-1]) if events else "",
         start=start,
+        shows_life=shows_life,
     )
 
 
@@ -537,11 +622,14 @@ def countable_metrics(metrics: list[Metric]) -> tuple[Metric, ...]:
 
 
 def countable_manifest(manifest: Manifest) -> Manifest:
-    """The loop's caps as the board compares against them: a cost cap that is not finite is none."""
-    cap = manifest.cost_cap_usd
-    if cap is None or math.isfinite(cap):
-        return manifest
-    return manifest.model_copy(update={"cost_cap_usd": None})
+    """The loop's caps as the board compares against them: a cost cap that is not finite is none,
+    and so is a token cap above the largest count, which no sum reaches and no float holds."""
+    changes: dict[str, object] = {}
+    if manifest.cost_cap_usd is not None and not math.isfinite(manifest.cost_cap_usd):
+        changes["cost_cap_usd"] = None
+    if manifest.token_cap is not None and manifest.token_cap > LARGEST_COUNT:
+        changes["token_cap"] = None
+    return manifest.model_copy(update=changes) if changes else manifest
 
 
 def ended_status(ended: LoopStopped) -> Status:
@@ -650,12 +738,19 @@ def shown_first(questions: list[OpenQuestion]) -> OpenQuestion | None:
     return next((question for question in questions if question.blocks), questions[0] if questions else None)
 
 
-def open_questions(asked: list[Question], inbox: list[InboxEntry], at: datetime) -> list[OpenQuestion]:
+def open_questions(
+    asked: list[Question],
+    inbox: list[InboxEntry],
+    at: datetime,
+    pauses: Sequence[tuple[datetime, datetime]] = (),
+    held: bool = False,
+) -> list[OpenQuestion]:
     """The questions the loop asked that nobody has answered, in the order asked.
 
     One reply answers one question: the one it names, or without a name the one that was shown
     when it was written. A blocking question with a timeout is over once the timeout has passed:
-    the loop went on.
+    the loop went on. The timeout does not run while the loop is paused: `pauses` are the pauses
+    that are over, from and until, and `held` says that one holds the loop now.
     """
     waiting = [
         OpenQuestion(
@@ -667,16 +762,29 @@ def open_questions(asked: list[Question], inbox: list[InboxEntry], at: datetime)
             question.id,
             tuple(question.options),
             default=question.default,
+            stood=sum(
+                (until - max(since, question.ts) for since, until in pauses if until > question.ts),
+                timedelta(0),
+            ),
+            held=held,
         )
         for question in asked
     ]
+    waiting = unanswered(waiting, inbox)
+    return [question for question in waiting if not (question.gives_up and question.gives_up < at)]
+
+
+def unanswered(waiting: list[OpenQuestion], inbox: list[InboxEntry]) -> list[OpenQuestion]:
+    """Of the questions that wait, in the order asked, those no reply of `inbox` answers: a
+    reply answers the question it names, or without a name the one that was shown when it was
+    written, and no second one."""
     replies = [entry for entry in inbox if entry.kind == "reply" and not entry.finding]
     for reply in sorted(replies, key=lambda entry: entry.ts):
         before = [question for question in waiting if question.asked <= reply.ts]
         named = [question for question in before if question.id == reply.question]
         answered = (named[-1] if named else None) if reply.question else shown_first(before)
         waiting = [question for question in waiting if question is not answered]
-    return [question for question in waiting if not (question.gives_up and question.gives_up < at)]
+    return waiting
 
 
 def status_of(
@@ -734,6 +842,8 @@ def cap_reached(manifest: Manifest, rounds: tuple[RoundState, ...]) -> str:
         return f"{manifest.runtime_cap_minutes} minutes"
     if manifest.cost_cap_usd is not None and sum(r.cost_usd for r in rounds) >= manifest.cost_cap_usd:
         return f"${manifest.cost_cap_usd:,.2f}"
+    if manifest.token_cap is not None and sum(r.tokens for r in rounds) >= manifest.token_cap:
+        return f"{manifest.token_cap:,} tokens"
     return ""
 
 

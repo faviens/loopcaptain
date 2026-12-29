@@ -3,22 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from loopcaptain.board.discover import (
-    Config,
     LoopView,
     Repo,
-    find_repos,
     git_branch,
-    load_loop,
-    loops_of,
-    put_aside,
 )
 from loopcaptain.board.filters import place
-from loopcaptain.board.steer import Runner
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.state import no_progress_signs
 
@@ -39,6 +33,38 @@ class Project:
     @property
     def waiting(self) -> int:
         return sum(1 for view in self.views if view.state and view.state.question)
+
+
+#: The most a row says of a goal or a next step: a loop may write pages into either.
+TOWARD_CHARS = 300
+
+
+@dataclass(frozen=True)
+class Toward:
+    """What a loop works toward, as a row says it: each text on one line, "" where the loop gave none."""
+
+    goal: str = ""
+    next: str = ""
+
+
+def toward(view: LoopView) -> Toward:
+    """The first line of the loop's goal, and what its last finished round said comes next.
+
+    An earlier round's `next` is not carried on: the last finished round is the one that knows.
+    Each text is cut at `TOWARD_CHARS`, with an ellipsis; the loop's page has all of it."""
+    state = view.state
+    if state is None:
+        return Toward()
+    lines = [" ".join(line.split()) for line in state.manifest.brief.goal.splitlines()]
+    finished = [round_ for round_ in state.rounds if not round_.running]
+    return Toward(
+        goal=cut(next((line for line in lines if line), "")),
+        next=cut(" ".join(finished[-1].next.split())) if finished else "",
+    )
+
+
+def cut(text: str) -> str:
+    return text if len(text) <= TOWARD_CHARS else text[: TOWARD_CHARS - 1].rstrip() + "…"
 
 
 def main_checkout(folder: Path) -> Path:
@@ -120,12 +146,16 @@ TROUBLE = frozenset({"stalled", "failed", "capped"})
 
 
 def needs_look(view: LoopView) -> bool:
-    """A loop the person should look at: stalled, failed or capped, or going round without progress."""
+    """A loop the person should look at: stalled, failed or capped, or going round without progress.
+
+    A loop the person paused is none of these, however long it is silent."""
     if view.state is None:
         return True
     status = view.state.status
     if status in TROUBLE:
         return True
+    if status == "paused":
+        return False  # it stands still because the person said so
     return status not in FINISHED and bool(no_progress_signs(view.state))
 
 
@@ -145,19 +175,6 @@ APART = frozenset({"hidden"})
 #: A loop that stalled or failed and has written nothing for this long is no alarm any more: it
 #: stays listed, marked old, and leaves the count of loops that need a look.
 OLD_AFTER = timedelta(days=14)
-
-
-def board_views(config: Config, runner: Runner) -> list[LoopView]:
-    """Every loop as the board shows it, for the pages and for whatever else speaks for the board:
-    a loop the board started and that is alive counts as running however quiet it is, and a loop
-    the person hid is marked so."""
-    views = []
-    for repo in find_repos(config):
-        for home, loop_id in loops_of(repo):
-            process = runner.process(home, loop_id)
-            view = load_loop(home, loop_id, process_alive=bool(process and process.alive))
-            views.append(replace(view, hidden=put_aside(config, home, loop_id)))
-    return views
 
 
 def is_old(view: LoopView, at: datetime | None = None) -> bool:

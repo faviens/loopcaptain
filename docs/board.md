@@ -16,8 +16,12 @@ The pictures on this page show invented loops.
 ## Pages
 
 1. **Loops.** Every loop, grouped by repository, with status, rounds
-   against the cap, the latest rounds as a strip, open findings, time and
-   cost. Filter by text or
+   against the cap, the latest rounds as a strip, open findings, time,
+   cost and the tokens it reported, against its token cap where it has
+   one. Under a loop's title stands what it works toward, one line each:
+   the first line of its goal, and what its last finished round said
+   comes next; a longer text ends in an ellipsis and shows when the
+   pointer rests on it, up to 300 characters of it. Filter by text or
    status; finished loops fold away. The "Waiting for you" tab holds every
    question, with buttons where the loop offers options.
 2. **One loop**, in tabs, each with its own address:
@@ -25,7 +29,9 @@ The pictures on this page show invented loops.
       ("is it converging"), signs of no progress, the steering card, the
       brief and the graph of a round.
    2. *Rounds*: every round against every step; the round you pick, with
-      each step's summary, findings, cost, retries, errors and file.
+      each step's summary, findings, cost, retries, errors and file, the
+      commit it made (its first characters; select it to copy all of it)
+      and the checks it ran, each with its result and its evidence.
    3. *Open findings*: what the last reviewed round left open.
    4. *Items*: what the loop evaluates, item by kind of check.
    5. *What you sent*: every inbox line, whether the loop took it, and
@@ -55,15 +61,24 @@ The pictures on this page show invented loops.
    `inbox.jsonl`; the loop reads it at its next round.
 2. **Stop.** Appends a signed `stop`; the loop finishes its round and ends.
    Offered only where the loop may still start a round.
-3. **Start.** Runs the `commands.start` the loop's own `loop.json` names, in
+3. **Pause and Resume.** Pause appends a signed `pause`; a loop that
+   honours it finishes its step and stands still, and shows as `paused`
+   once it has taken the line, for as long as it writes a heartbeat now
+   and then: silent for 45 minutes, it reads as stalled or idle again. Until then the page says the pause waits to
+   be taken. Resume appends a signed `resume` and the loop goes on; sent
+   before the loop took the pause, it takes the pause back. Stop still
+   ends a paused loop. Pause is not offered for an idle loop that wrote
+   no line in the last 45 minutes: nothing runs that would take it, and
+   the next start would stand still at once.
+4. **Start.** Runs the `commands.start` the loop's own `loop.json` names, in
    its repository, without a shell, with only `PATH`, `HOME`, `LANG` and `TERM` from
    the board's environment, and `LOOPCAPTAIN_INBOX_KEY` saying where the board's keys
    are; the loop reads the key of its own folder there and is handed none. The first start of a command for a loop asks for a tick, and the page says when a
    script the command names changed since the board last started it.
-4. **End the process now.** Only for a process the board started.
+5. **End the process now.** Only for a process the board started.
 
 ## Statuses
 
 `new`, `running`, `sleeping` (said when it is back), `stalled` (a round
-went silent), `waiting` (for you), `idle`, `done`, `stopped`, `capped`,
-`failed`. Status is derived from the lines on every request, never stored.
+went silent), `paused` (took your pause and says it is alive, until you send Resume),
+`waiting` (for you), `idle`, `done`, `stopped`, `capped`, `failed`. Status is derived from the lines on every request, never stored.

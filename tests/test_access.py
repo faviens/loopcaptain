@@ -69,6 +69,8 @@ def test_every_route_refuses_a_browser_that_was_not_let_in(stranger: TestClient,
         "/loop/some-repo/scan/file",
         "/loop/some-repo/scan/reply",
         "/loop/some-repo/scan/stop",
+        "/loop/some-repo/scan/pause",
+        "/loop/some-repo/scan/resume",
         "/loop/some-repo/scan/start",
         "/loop/some-repo/scan/kill",
     }
@@ -268,6 +270,26 @@ def test_the_named_hosts_address_is_spent_without_spending_the_laptops(
     assert laptop.get("/").status_code == 200
 
 
+def test_the_used_page_on_a_named_host_says_how_to_restart_with_that_name(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """A restart without `--host-name` would refuse the phone's name altogether."""
+    laptop, phone = two_doors
+    own, named = session_of(laptop), named_session_of(phone)
+    phone.get(named.entry_path)
+    laptop.get(own.entry_path)
+    second_phone = TestClient(phone.app, base_url=f"https://{NAMED}", follow_redirects=False)
+    second_laptop = TestClient(phone.app, base_url="http://127.0.0.1:8484", follow_redirects=False)
+
+    on_phone = second_phone.get(named.entry_path).text
+    on_laptop = second_laptop.get(own.entry_path).text
+
+    assert f"<code>loopcaptain serve --host-name {NAMED}</code>" in on_phone
+    assert "make serve" not in on_phone
+    assert "<code>loopcaptain serve</code> (or <code>make serve</code>)" in on_laptop
+    assert "--host-name" not in on_laptop
+
+
 def test_the_key_of_one_host_does_not_open_the_other(two_doors: tuple[TestClient, TestClient]) -> None:
     laptop, phone = two_doors
 
@@ -333,9 +355,77 @@ def test_the_locked_page_on_a_named_host_points_at_the_line_for_that_name(
     assert NAMED not in laptop.get("/").text
 
 
+def test_a_named_host_gets_https_addresses_when_the_proxy_does_not_say_the_scheme(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """The board hears plain HTTP from the proxy; a proxy that keeps Host may send no X-Forwarded-Proto."""
+    laptop, phone = two_doors
+    named = named_session_of(phone)
+    phone.get(named.entry_path)
+    behind_proxy = TestClient(phone.app, base_url=f"http://{NAMED}", follow_redirects=False)
+
+    locked = behind_proxy.get("/").text
+    page = behind_proxy.get("/", headers={"cookie": f"{named.cookie_name}={named.cookie}"})
+    laptop.get(session_of(laptop).entry_path)
+
+    assert f'href="https://{NAMED}/static/style.css' in locked and f"http://{NAMED}" not in locked
+    assert page.status_code == 200
+    assert f'href="https://{NAMED}/static/style.css' in page.text and f"http://{NAMED}" not in page.text
+    assert 'href="http://127.0.0.1:8484/static/style.css' in laptop.get("/").text
+
+
+def test_the_foot_of_a_page_on_a_named_host_does_not_say_only_this_machine(
+    two_doors: tuple[TestClient, TestClient],
+) -> None:
+    """Under a named host the page is on another device: the foot says by which name it got there."""
+    laptop, phone = two_doors
+    locked_phone, locked_laptop = phone.get("/").text, laptop.get("/").text
+    phone.get(named_session_of(phone).entry_path)
+    laptop.get(session_of(laptop).entry_path)
+    html = {"accept": "text/html"}
+    reached = f"Answers on its own machine and, through a proxy there, as <code>{NAMED}</code>"
+
+    for page in (locked_phone, phone.get("/").text, phone.get("/loop/no/such", headers=html).text):
+        assert reached in page and "only on this machine" not in page
+    assert f"{reached}, and only to a browser that opened its address." in locked_phone
+    assert "Answers only on this machine, and only to a browser that opened its address." in locked_laptop
+    for page in (laptop.get("/").text, laptop.get("/loop/no/such", headers=html).text):
+        assert "request. Answers only on this machine. <button" in page and NAMED not in page
+
+
 def test_the_security_text_says_what_a_device_on_a_named_host_can_do() -> None:
     text = " ".join((Path(__file__).resolve().parents[1] / "SECURITY.md").read_text(encoding="utf-8").split())
 
     assert "press Start, which runs the loop's declared start command on the laptop" in text
     assert "Never expose it publicly (`tailscale funnel`" in text
     assert "The key and the cookie of one host are refused on the other" in text
+
+
+def test_no_text_says_nothing_leaves_the_machine_without_naming_the_devices_let_in() -> None:
+    root = Path(__file__).resolve().parents[1]
+    security, faq, agents, llms = (
+        " ".join((root / name).read_text(encoding="utf-8").split())
+        for name in ("SECURITY.md", "docs/faq.md", "AGENTS.md", "docs/llms.txt")
+    )
+
+    assert "Nothing is sent off the machine." not in security
+    assert "go to the devices let in under `--host-name`, through that proxy, and nowhere else" in security
+    assert "sends nothing anywhere. It reads" not in faq
+    assert "Started with `--host-name`, it also answers a device of yours" in faq
+    assert "sends nothing anywhere, except the pages to a device let in under `serve --host-name`" in agents
+    assert "nothing leaves the machine except to the devices the person lets in" in llms
+
+
+def test_the_texts_say_an_address_never_opened_stays_valid_until_the_board_stops() -> None:
+    root = Path(__file__).resolve().parents[1]
+    security, architecture = (
+        " ".join((root / name).read_text(encoding="utf-8").split())
+        for name in ("SECURITY.md", "docs/ARCHITECTURE.md")
+    )
+
+    assert "refused after that, so a copy left in a history" not in security
+    assert "Once it has been opened, a copy left in a history, a scrollback or a transcript lets" in security
+    assert "An address that was never opened stays valid until that board stops" in security
+    assert (
+        "An entry address that is printed and never opened stays valid until the board stops" in architecture
+    )

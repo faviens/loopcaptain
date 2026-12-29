@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
+import shlex
 import types
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from loopcaptain.cli import main, write_schemas
-from loopcaptain.protocol import store
+from loopcaptain.protocol import store, validate
 from loopcaptain.protocol.models import Manifest, Question, Step
 from loopcaptain.protocol.state import STALE_AFTER, fold
 from loopcaptain.protocol.validate import validate_repo
@@ -573,3 +575,43 @@ def test_emit_command_says_how_values_are_read(capsys: pytest.CaptureFixture[str
         main(["emit", "--help"])
 
     assert "a value is read as JSON where it parses" in " ".join(capsys.readouterr().out.split())
+
+
+def test_validate_warns_about_a_pasted_helper_of_an_earlier_release(
+    scan: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = (Path(__file__).parent.parent / "standard" / "loops.py").read_bytes()
+    assert sha256(current).hexdigest() not in validate.EARLIER_HELPERS, "the current helper is listed as old"
+
+    (scan / "tools").mkdir()
+    (scan / "tools" / "loops.py").write_bytes(current)
+    (scan / "loops.py").write_text("# a file of the same name that is not the helper\n", encoding="utf-8")
+    assert main(["validate", str(scan)]) == 0
+    assert "loops.py" not in capsys.readouterr().out
+
+    old = b"# the helper as an earlier release printed it\n"
+    monkeypatch.setitem(validate.EARLIER_HELPERS, sha256(old).hexdigest(), "0.1.0")
+    (scan / "tools" / "loops.py").write_bytes(old)
+    assert main(["validate", str(scan)]) == 0
+    out = capsys.readouterr().out
+    assert "warning: tools/loops.py: the helper of release 0.1.0" in out
+    assert f"`loopcaptain helper --write {scan / 'tools' / 'loops.py'}` writes" in out
+
+
+def test_the_command_validate_suggests_names_the_file_from_where_it_was_run_and_runs_nothing_else(
+    scan: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare `tools/loops.py` wrote another file when pasted outside the repository, and a folder
+    named like a command would have run it."""
+    old = b"# the helper as an earlier release printed it\n"
+    monkeypatch.setitem(validate.EARLIER_HELPERS, sha256(old).hexdigest(), "0.1.0")
+    odd = scan.rename(scan.parent / "a;touch x $(id)")
+    (odd / "my tools;$(id)").mkdir()
+    (odd / "my tools;$(id)" / "loops.py").write_bytes(old)
+    monkeypatch.chdir(odd.parent)
+
+    assert main(["validate", odd.name]) == 0
+
+    command = capsys.readouterr().out.split("`")[1]
+    assert shlex.split(command) == ["loopcaptain", "helper", "--write", f"{odd.name}/my tools;$(id)/loops.py"]
+    assert Path(shlex.split(command)[-1]).read_bytes() == old

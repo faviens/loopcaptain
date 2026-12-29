@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from loopcaptain.protocol import signing, store
@@ -25,7 +26,7 @@ def loop_script() -> str:
     return found.group(1)
 
 
-def run(repo: Path, *, agent: str = AGENT) -> None:
+def environment(repo: Path, agent: str = AGENT) -> dict[str, str]:
     # `loopcaptain` as this checkout has it, whatever else of that name is installed on the machine.
     shim = repo.parent / "bin"
     shim.mkdir(exist_ok=True)
@@ -34,15 +35,19 @@ def run(repo: Path, *, agent: str = AGENT) -> None:
         f'#!/bin/sh\nPYTHONPATH="{source}" exec "{sys.executable}" -m loopcaptain.cli "$@"\n'
     )
     (shim / "loopcaptain").chmod(0o755)
-    env = {
+    return {
         # Without a file a non-interactive bash reads first: on some machines it puts another PATH first.
         **{name: value for name, value in os.environ.items() if name not in ("BASH_ENV", "ENV")},
         "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}",
         "AGENT_CMD": agent,
         "CHECK_CMD": "test -f finished",
         "MAX_ROUNDS": "3",
+        "PAUSE_EVERY": "0.2",
     }
-    subprocess.run(["bash", "loop.sh"], cwd=repo, env=env, check=True, timeout=120)
+
+
+def run(repo: Path, *, agent: str = AGENT) -> None:
+    subprocess.run(["bash", "loop.sh"], cwd=repo, env=environment(repo, agent), check=True, timeout=120)
 
 
 def state_of(repo: Path) -> LoopState:
@@ -89,3 +94,30 @@ def test_the_shell_loop_hands_a_note_to_the_agent_and_takes_a_stop(tmp_path: Pat
     assert "From the person:\nLeave the migration alone." in (fresh / "seen-prompt.txt").read_text(
         encoding="utf-8"
     )
+
+
+def test_the_shell_loop_stands_still_at_a_pause_and_goes_on_at_a_resume(tmp_path: Path) -> None:
+    """The board showed the loop as paused while the script ran its rounds on."""
+    repo = shell_repo(tmp_path)
+    (repo / ".loops" / "ralph").mkdir(parents=True)
+    (repo / ".loops" / "ralph" / "loop.json").write_text('{"protocol": 1, "id": "ralph"}', encoding="utf-8")
+    keys = signing.board_keys()
+    store.append_inbox(repo, "ralph", "pause", keys=keys)
+
+    def written() -> list[str]:
+        return [event.event for event in store.read_events(repo, "ralph")[0]]
+
+    loop = subprocess.Popen(["bash", "loop.sh"], cwd=repo, env=environment(repo))
+    try:
+        deadline = time.monotonic() + 60
+        while "heartbeat" not in written() and loop.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(1)  # a loop that ignored the pause has started its round by now
+        held, status = written(), state_of(repo).status
+        store.append_inbox(repo, "ralph", "resume", keys=keys)
+        loop.wait(timeout=120)
+    finally:
+        loop.kill()
+
+    assert held == ["inbox_read", "heartbeat"] and status == "paused"
+    assert state_of(repo).status == "done" and loop.returncode == 0

@@ -119,6 +119,15 @@ def read_manifest(repo: Path, loop_id: str) -> Manifest:
     return manifest
 
 
+def manifest_as_written(repo: Path, loop_id: str) -> dict[str, Any]:
+    """The fields of `loop.json` before the models read them, for `validate`; {} where it is no object."""
+    try:
+        data = json.loads(read_bounded(loop_dir(repo, loop_id) / MANIFEST_FILE, MAX_MANIFEST_BYTES))
+    except (OSError, ValueError, StoreError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def contained(repo: Path, folder: Path, loop_id: str) -> None:
     """Refuse a loop folder that resolves outside its repository, through a link on the way."""
     if not folder.resolve().is_relative_to(repo.resolve()):
@@ -300,19 +309,29 @@ def take_inbox(repo: Path, loop_id: str) -> list[InboxEntry]:
 
     The loop's side of the inbox: it appends `inbox_read` to the loop's own events.
     """
-    events, _ = read_events(repo, loop_id)
-    taken = {entry_id for event in events if isinstance(event, InboxRead) for entry_id in event.ids}
-    entries, _ = read_inbox(repo, loop_id)
-    fresh = [entry for entry in entries if entry.id not in taken]
+    fresh = unread_inbox(repo, loop_id)
     if fresh:
         append_event(repo, loop_id, InboxRead(ts=now(), ids=[entry.id for entry in fresh]))
     return fresh
 
 
+def unread_inbox(repo: Path, loop_id: str) -> list[InboxEntry]:
+    """What the person sent that no `inbox_read` names yet, oldest first; marks nothing."""
+    events, _ = read_events(repo, loop_id)
+    taken = {entry_id for event in events if isinstance(event, InboxRead) for entry_id in event.ids}
+    entries, _ = read_inbox(repo, loop_id)
+    return [entry for entry in entries if entry.id not in taken]
+
+
 def taken(repo: Path, loop_id: str) -> list[dict[str, Any]]:
-    """What the person sent since the last call, as every way in hands it to a loop: each entry
-    with `signed` (true only for a line the board wrote for this loop, None where the loop's key
-    cannot be read) and `stale` (a reply to an earlier asking of its question). Marks them read."""
+    """What the person sent since the last call, checked; marks it read."""
+    return checked(repo, loop_id, take_inbox(repo, loop_id))
+
+
+def checked(repo: Path, loop_id: str, entries: list[InboxEntry]) -> list[dict[str, Any]]:
+    """Inbox entries as every way in hands them to a loop: each with `signed` (true only for a line
+    the board wrote for this loop, None where the loop's key cannot be read) and `stale` (a reply
+    to an earlier asking of its question)."""
     key = read_loop_key(loop_dir(repo, loop_id))
     events, _ = read_events(repo, loop_id)
     asked = {event.id: event.ts for event in events if isinstance(event, Question) and event.id}
@@ -322,7 +341,7 @@ def taken(repo: Path, loop_id: str) -> list[dict[str, Any]]:
             "signed": is_signed(entry.body(), key, loop_id),
             "stale": entry.question in asked and entry.ts < asked[entry.question],
         }
-        for entry in take_inbox(repo, loop_id)
+        for entry in entries
     ]
 
 

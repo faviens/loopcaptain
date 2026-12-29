@@ -15,6 +15,13 @@ monitor and steer them:** a human in the loop without a chat window. Alpha:
 protocol 1 only grows, so a loop written today keeps working; the board may
 change.
 
+Try it without installing: `uvx loopcaptain demo`, then `uvx loopcaptain serve`.
+No telemetry and no account: the board reads files on this machine and sends
+nothing anywhere by itself. Three things are yours to turn on: an address
+under `notify:` in the board's config gets a message when a loop asks or
+stops short, a Telegram bot of your own tells your chat and takes your
+answer, and a device you let in with `serve --host-name` gets the pages.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
   <img alt="How it works. On the left, a loop in any repository: a script that pastes the helper from LOOPS.md, or an agent session that uses the MCP server. Both write the loop's folder, .loops/loop-id, with loop.json, events.jsonl and inbox.jsonl. On the right, the board on this machine reads the folder and shows every loop, one loop in detail, and the protocol to copy. Your answer, a stop or a start goes back through inbox.jsonl, which the loop reads at its next round." src="docs/assets/hero-light.svg">
@@ -68,6 +75,8 @@ Open the address `serve` prints in a browser: it lets that browser in. The
 example loop costs nothing, no model and no network: press Start, answer
 its question with a button and watch it end `done`. It needs Python 3.12 or
 later, on macOS or Linux, and [uv](https://docs.astral.sh/uv/), pipx or pip.
+On Windows it runs inside WSL 2, which the maintainers have not tested
+yet; it does not run on Windows itself.
 From a checkout: `make setup && make demo && make serve`.
 
 It works with any loop that can write a file: a script, a Ralph loop, a
@@ -79,7 +88,7 @@ needed: a loop has no dependency and never imports this repository. The
 [Get started](https://faviens.github.io/loopcaptain/get-started/) and
 [Setup](https://faviens.github.io/loopcaptain/setup/).
 
-## Steer a loop: answer, note, stop, start
+## Steer a loop: answer, note, stop, pause, start
 
 1. **Answer.** A loop that asks shows its question on the board, with
    buttons where it offered choices. Your answer is one signed line in the
@@ -88,7 +97,10 @@ needed: a loop has no dependency and never imports this repository. The
    round.
 3. **Stop.** The loop finishes the round it is in and ends.
    `loopcaptain doctor` checks that a loop really takes a stop.
-4. **Start.** The board runs the one command the loop declared in its own
+4. **Pause and Resume.** A loop that honours a pause finishes its step
+   and stands still until you press Resume. Meanwhile it shows as
+   paused, not as stalled, for as long as it says it is alive.
+5. **Start.** The board runs the one command the loop declared in its own
    `loop.json`, without a shell, after you tick it once.
 
 ## The loop protocol
@@ -104,7 +116,8 @@ the person's answers back.
 | `inbox.jsonl` | the board, signed | what you sent: answers, notes, a stop |
 
 The whole protocol is one page, [standard/LOOPS.md](standard/LOOPS.md). A
-Python loop pastes a helper of under 110 lines, [standard/loops.py](standard/loops.py);
+Python loop pastes a helper of under 110 lines, [standard/loops.py](standard/loops.py),
+which `loopcaptain helper` prints and `validate` names once a release has replaced it;
 an agent session uses the MCP server, which every coding agent adds its own
 way: [docs/agents.md](docs/agents.md).
 
@@ -138,6 +151,10 @@ fault and the loop asks you what to do:
 3. **A long-running agent session:** add the MCP server
    (`loopcaptain mcp-config <agent>`), and the session reports its rounds
    through five tools.
+4. **A goal session or a timed loop of a coding agent:** one line in the
+   agent's hook settings (`loopcaptain hook-config <agent>`), and every
+   turn shows as a round; see
+   [docs/goal-sessions.md](docs/goal-sessions.md).
 
 [standard/AGENTS.md](standard/AGENTS.md) walks an agent through each, and
 through building a loop from nothing.
@@ -149,11 +166,14 @@ loopcaptain serve                         # the board, 127.0.0.1 only
 loopcaptain watch <folder> [--root]       # show a repository, or every one under a folder
 loopcaptain demo                          # the example loop, written and watched
 loopcaptain validate <repository>         # check a repository's .loops folders
+loopcaptain helper [--write <path>]       # the helper a Python loop pastes, printed or written
 loopcaptain doctor <repository> <loop>    # does the loop take a stop?
 loopcaptain mcp-config <agent>            # how your agent adds the MCP server
 loopcaptain emit <loop> <event> key=value # one event from a shell loop
 loopcaptain inbox <loop>                  # what you sent it, for a shell loop to read
-loopcaptain status                        # where every loop stands, in the terminal
+loopcaptain hook stop                     # an agent's Stop hook: a round per turn, your answers handed back
+loopcaptain hook-config <agent>           # the settings that make your agent run that hook
+loopcaptain status [--watch] [--json]     # where every loop stands, in the terminal or for a script
 loopcaptain hide <repository> <loop>      # one loop off the first page
 ```
 

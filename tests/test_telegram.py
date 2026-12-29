@@ -2022,7 +2022,7 @@ def test_the_security_text_says_what_the_bridge_holds_and_what_minimal_still_car
     assert "which the board reads and, when it is run, the Telegram bridge" in text
     assert "the bridge process holds the board's signing key material" in text
     assert "whoever writes those files chooses these words" in text
-    assert "nothing is sent off the machine unless `loopcaptain telegram` is run" in text
+    assert "nothing is sent to Telegram unless `loopcaptain telegram` is run" in text
     assert "A chat taken off `telegram.chats` is told and heard no longer within one pass" in text
     assert "While the config cannot be read, the bridge sends and accepts nothing" in text
 
@@ -2031,7 +2031,8 @@ def test_the_questions_page_does_not_say_nothing_ever_leaves() -> None:
     text = words_of("docs/faq.md")
 
     assert "Not unless you turn that on." in text
-    assert "The one thing that sends is `loopcaptain telegram`" in text
+    assert "sends nothing anywhere by itself" in text
+    assert "`loopcaptain telegram`, a separate command you run with a bot of your own, tells" in text
 
 
 # ---- the token ----

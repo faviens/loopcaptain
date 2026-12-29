@@ -22,8 +22,8 @@ from urllib.parse import quote
 
 from loopcaptain.board.answer import send_reply, send_stop
 from loopcaptain.board.discover import Config, LoopView, Repo, find_loop, find_repos, load_loop
-from loopcaptain.board.overview import board_views, is_old
-from loopcaptain.board.steer import Runner, write_private
+from loopcaptain.board.overview import is_old
+from loopcaptain.board.steer import Runner, views_as_shown, write_private
 from loopcaptain.notify.alerts import (
     SETTLED,
     Alert,
@@ -513,8 +513,8 @@ class Bridge:
         return [view for view in every if not view.hidden], [view for view in every if view.hidden]
 
     def views(self) -> list[LoopView]:
-        """Every loop as the board's pages show it (`board_views`), so a chat and a page agree."""
-        return board_views(self.config(), self.runner)
+        """Every loop as the board's pages show it (`views_as_shown`), so a chat and a page agree."""
+        return views_as_shown(self.config(), self.runner)
 
     def locate(self, kept: dict[str, str]) -> tuple[Repo, Manifest] | None:
         """The loop something remembered names: by where its repository is, since its key on the

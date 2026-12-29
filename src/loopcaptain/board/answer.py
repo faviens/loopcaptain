@@ -15,12 +15,15 @@ from loopcaptain.protocol.store import StoreError
 
 MAX_REPLY_CHARS = 20_000
 #: The statuses where "Stop after this round" means something: the loop may still start a round.
-STOPPABLE = frozenset({"running", "sleeping", "stalled", "waiting", "idle"})
+STOPPABLE = frozenset({"running", "sleeping", "stalled", "paused", "waiting", "idle"})
 #: The statuses in which no further round comes by itself: a reply waits for the next start.
 ENDED = frozenset({"done", "failed", "stopped", "capped"})
 #: The statuses in which a round is under way, so a stop is read when that round ends.
 UNDER_WAY = frozenset({"running", "stalled", "waiting"})
 STOP_WAITING = "A stop is already waiting for the loop."
+#: Said after a Stop or a Resume that nothing may be running to read: a session of a coding agent
+#: reads its inbox only when a turn ends, and an idle one has no turn.
+IDLE_SESSION = "An agent session that sits idle does nothing until you write to it in the agent"
 
 
 def send_reply(
@@ -85,4 +88,7 @@ def send_stop(repo: Repo, loop_id: str, state: LoopState | None) -> str:
     store.append_inbox(repo.path, loop_id, "stop", keys=board_keys())
     under_way = state is not None and state.status in UNDER_WAY
     then = "ends after its current round" if under_way else "reads it at its next start and runs no round"
-    return f"Stop sent. The loop {then}."
+    if state is not None and state.status == "paused":
+        then = "reads it where it stands still and ends"
+    session = "" if under_way else f" {IDLE_SESSION}: it takes the stop when that turn ends."
+    return f"Stop sent. The loop {then}.{session}"

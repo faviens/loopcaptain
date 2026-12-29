@@ -77,8 +77,14 @@ Only `protocol` and `id` are required. The rest:
    path), `backend` and `model` are shown as given. `backend` is whatever
    runs the step: the name of an agent's command line, a script, a
    person. The protocol knows no vendor.
-3. `round_cap`, `runtime_cap_minutes`, `cost_cap_usd`: the loop's own
-   limits. It stops at whichever comes first; the board shows them.
+3. `round_cap`, `runtime_cap_minutes`, `cost_cap_usd`, `token_cap`: the
+   loop's own limits. It stops at whichever comes first; the board shows
+   them. `token_cap` is a whole number of tokens, for a loop that reports
+   no price: every token a `cost` names counts against it, `tokens_in`,
+   `tokens_out`, `tokens_cache_read` and `tokens_cache_write` together.
+   A value that is no whole number of at least 1 (`"200k"`, `0`) is read
+   as no cap, and `validate` warns of it: the name was a loop's own to
+   use before this text took it.
 4. `commands.start`: the one command the board may run, in the repository
    root, when the person presses Start. Leave it out and the board has no
    Start button for this loop.
@@ -105,7 +111,8 @@ times. A time without a zone is read as UTC. Any year is read, `9999`
 for "never" included; a `next_at` holds at most a week after its line.
 A number that is not finite (`Infinity`; `NaN` where the field has no
 lower bound) is read too, and counted as absent: a cost of it adds nothing, a measure of it is not
-drawn, a cost cap of it is no cap. `validate` warns of both. A line
+drawn, a cost cap of it is no cap. So is a token count or a `token_cap`
+above 2^63 - 1: read, and counted as absent. `validate` warns of each. A line
 stamped more than a few minutes ahead of the reader's clock is read, but
 is no sign that the loop is alive, and its `next_at` no promise, until
 its time has come.
@@ -157,15 +164,20 @@ line still needs `ts`, and still shows that the loop is alive.
    part of it, and `tokens_cache_read`, `tokens_cache_write`, `turns`, and
    `estimated: true` where the figures are the loop's guess. `usd` is
    optional: an agent on a subscription reports none, and the board then
-   shows tokens. A `cost` on `round_finished` is the round's whole cost,
+   shows tokens. The board's token figure for a loop is the sum of the
+   four token counts over all rounds, and it is what `token_cap` is held
+   against. A `cost` on `round_finished` is the round's whole cost,
    for a loop that knows only the sum; the steps' costs are then not added.
 7. `verdict`: what happens next. `continue` (another round follows),
    `done` (the goal is met), `wait` (the loop needs the person before it
    goes on), `stopped` (it ended without meeting the goal) or `failed`
    (the round broke). `stop_reason` says why where the verdict does not:
-   `goal_met`, `round_cap`, `cost_cap`, `runtime_cap`, `person`,
-   `no_progress`, `error` or `impossible` (the goal cannot be met as
-   asked). `next` is the brief for the following round, `commit` the
+   `goal_met`, `round_cap`, `cost_cap`, `runtime_cap`,
+   `person`, `no_progress`, `error` or `impossible` (the goal cannot be
+   met as asked). A loop that stops at its `token_cap` says `cost_cap`,
+   tokens being what it spends, and names the token cap in `summary`:
+   the list of reasons does not grow within a version, since a reader
+   refuses the whole line of a reason it does not know. `next` is the brief for the following round, `commit` the
    commit of this one. `outcome` is `kept` or `discarded`: a round whose
    work was thrown away, an experiment that made things worse. `next_at`
    is when the next round starts, for a loop that sleeps between rounds:
@@ -176,7 +188,8 @@ line still needs `ts`, and still shows that the loop is alive.
    one. Left out, the loop goes on and reads the answer at its next round.
    A question is open until the person replies. A blocking question is
    also over once its `timeout_s` has passed or the loop starts another
-   round: it went on. Several questions may be open at once: give each
+   round: it went on. The `timeout_s` does not run while the loop is
+   paused (section 3). Several questions may be open at once: give each
    an `id`, since a reply answers the one question it names, and a
    question without an `id` takes the place of the last one without; the
    board shows the earliest one the loop stands still for first, and the
@@ -238,8 +251,8 @@ A round of the example above, as lines:
 ## 3. `inbox.jsonl`: what the person sends
 
 The board appends; the loop only reads. Read it at the start of every
-round, wherever the loop waits for the person, and once more before the
-loop ends. That last read takes a stop sent during the final round: left
+round, wherever the loop waits for the person or stands still for a
+pause, and once more before the loop ends. That last read takes a stop sent during the final round: left
 unread, it would be the first thing the next start reads, and that start
 would end at once. A reply read that late is steering for the next start;
 keep it in a file of the loop's own.
@@ -248,6 +261,8 @@ keep it in a file of the loop's own.
 {"id": "20261114T211900-a3f1", "ts": "2026-11-14T21:19:00Z", "kind": "reply", "text": "Per seat.", "round": 3, "loop": "market-scan", "loop_sig": "9c1e..."}
 {"id": "20261114T213000-09bc", "ts": "2026-11-14T21:30:00Z", "kind": "stop"}
 {"id": "20261114T214500-5d20", "ts": "2026-11-14T21:45:00Z", "kind": "reply", "text": "Won't fix: No source for the price.", "round": 3, "finding": {"step": "review", "id": "2", "resolution": "wontfix", "reason": "The price is quoted on request only."}, "sig": "1f7a..."}
+{"id": "20261114T220000-77e0", "ts": "2026-11-14T22:00:00Z", "kind": "pause"}
+{"id": "20261114T223000-c41a", "ts": "2026-11-14T22:30:00Z", "kind": "resume"}
 ```
 
 1. `reply`: text for the loop. It answers the open question if there is
@@ -265,6 +280,42 @@ keep it in a file of the loop's own.
    else `stopped` with `stop_reason` `person`. A stop read between rounds,
    or in the last read before the loop ends: send `loop_stopped` and start
    no round, with `stop_reason` `goal_met` where the last round was `done`.
+3. `pause`: stand still. Finish the step under way, then start no step
+   and no round; keep reading the inbox, every few seconds or minutes,
+   and write nothing meanwhile but a `heartbeat`, at once and then at
+   least every half hour, or one with `next_at`: it is the only sign
+   that the loop stands still and has not gone. A loop that reads its
+   inbox only between rounds finishes the round and stands still there.
+4. `resume`: go on where the pause held the loop. Of several `pause` and
+   `resume` entries read at once the last decides, so both together are
+   no pause. A `stop` read while paused still ends the loop, as in 2.
+
+The board shows a loop as `paused` from the `inbox_read` that names a
+`pause` until one that names a later `resume`, for as long as the loop
+shows that it is alive: it is then neither stalled nor in need of a
+look. A paused loop is alive while its last line is at most 45 minutes
+old, or until 45 minutes past the `next_at` of its last `heartbeat`, or
+while the process is one the board started and still runs. Silent for
+longer, it reads as it would without the pause, stalled in a round and
+idle between two: a board has only the lines to tell a loop that stands
+still from one that is gone. The `timeout_s` of a blocking question
+does not run while the loop is paused: the time from the `inbox_read`
+that names the pause to the line that ends it does not count, on the
+board and in the loop alike. A loop paused while it waits for an answer
+stops counting its wait, keeps reading the inbox and says with a
+`heartbeat` that it is alive, as between rounds. A `round_started`,
+`step_started` or `loop_started` written after the pause was taken ends
+it too: the loop went on. That is what a loop written before these two
+kinds does, which takes every entry and acts on those it knows; a pause
+is then not honoured, and the board says so by showing the loop as
+running again. A pause read in the last read before the loop ends holds
+nothing: the loop ends, and says so with `loop_stopped` and the
+`stop_reason` it ends for, `goal_met` where the last round was `done`,
+`round_cap` where its rounds ran out. Without that line it would read
+as paused until its silence is 45 minutes old. A loop that is started
+again is not paused: a start is a fresh run, the pause its earlier run
+took is read and spent, and the new run stands still only for a pause
+it reads itself.
 
 After acting on entries, append `inbox_read` with their ids so the board
 shows them as read.
@@ -461,9 +512,42 @@ for n in range(first, first + ROUNDS):
         )
     board.emit("market-scan", "round_finished", {"round": n, "verdict": verdict, "commit": sha})
 else:  # the rounds ran out: look once more, so a stop sent during the last one is not left unread
-    if any(m["kind"] == "stop" and m["signed"] is True for m in board.inbox("market-scan")):
+    last = [m["kind"] for m in board.inbox("market-scan") if m["signed"] is True]
+    if "stop" in last:
         board.emit("market-scan", "loop_stopped", {"stop_reason": "person"})
+    elif [kind for kind in last if kind in ("pause", "resume")][-1:] == ["pause"]:
+        board.emit("market-scan", "loop_stopped", {"stop_reason": "round_cap"})  # it ends: nothing to hold
 ```
+
+A loop that honours `pause` waits where it reads the inbox, and hands on
+everything it read meanwhile, so a stop sent during the pause still
+stops it. While it waits it says that it is alive, at once and then
+every twentieth look, ten minutes apart at the pace below. In the loop
+above, `messages = paused(board.inbox("market-scan"))`:
+
+```python
+import time
+
+
+def paused(messages, every_s=30):
+    """Wait while the person's last word is a pause; return all that was read, a stop included."""
+    held, looks = False, 0
+    fresh = messages = list(messages)
+    while True:
+        words = [m["kind"] for m in fresh if m["signed"] is True and m["kind"] in ("pause", "resume")]
+        held = words[-1] == "pause" if words else held
+        if not held or any(m["kind"] == "stop" and m["signed"] is True for m in messages):
+            return messages
+        if looks % 20 == 0:  # silent for 45 minutes, a paused loop reads as gone
+            board.emit("market-scan", "heartbeat", {"text": "Paused; it goes on at Resume."})
+        looks += 1
+        time.sleep(every_s)
+        fresh = board.inbox("market-scan")
+        messages += fresh
+```
+
+It remembers nothing between two runs, on purpose: a pause holds the
+process that took it, and a loop that is started again runs.
 
 ## 5. The same through MCP
 
@@ -501,7 +585,9 @@ A loop:
 7. SHOULD send `round_started` and `round_finished` for every round, and
    one `step_finished` per step that ran.
 8. SHOULD read the inbox at the start of every round and once more
-   before it ends, and honour `stop`.
+   before it ends, and honour `stop`. It SHOULD honour `pause` and
+   `resume`, and say with a `heartbeat` that it is alive while it stands
+   still; a loop that does not ignores them.
 9. SHOULD keep it small: a summary of a round and paths to its files,
    never transcripts or full outputs.
 10. MAY add fields of its own; they are ignored.
