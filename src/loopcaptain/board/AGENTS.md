@@ -15,7 +15,7 @@ folders. No build step, no JavaScript framework, no database.
 | `trend.py` | The small SVG line per measure and the bars against the caps |
 | `discover.py` | Which repositories are watched (`loopcaptain.local.yaml`) and loading a loop into a `LoopView` |
 | `graph.py` | The picture of one round: each step gets a column and a row; the template draws the SVG |
-| `steer.py` | `Runner`: starts the one command a loop declares, remembers its pid, tails its log, ends it |
+| `steer.py` | `Runner`: starts the one command a loop declares, remembers its pid, tails its log, ends it. Stop, Pause and Resume are not here: each is one signed inbox line, written by its route in `app.py` |
 | `templates/` | `overview.html` (all loops), `loop.html` (one loop: the tabs Overview, Rounds, Open findings, Items, What you sent, chosen by `?tab=`), `unreadable.html` (a loop whose `loop.json` cannot be read), `locked.html` (a browser that has not opened the printed address), `error.html` (a refusal or a fault, with the reason and a way back), `file.html` (a file of the loop), `connect.html` (the standard), `base.html` |
 | `static/` | `style.css` (the design tokens and every component), `mark.svg` (the logo, its one source), `board.js` (reload on change, a message shown once, copy button), `fonts/` (Inter and Inter Tight, vendored, SIL OFL) |
 

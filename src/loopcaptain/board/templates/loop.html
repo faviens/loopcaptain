@@ -96,7 +96,7 @@
 {% if shown %}
 <div class="round-head" id="round">
   <h2>Round {{ shown.number }}</h2>
-  <span class="facts">{% if shown.mode %}{{ shown.mode }} round · {% endif %}{{ shown.started|stamp }}{% if shown.minutes is not none %} · {{ shown.minutes }} min{% endif %}{% if shown.cost_usd %} · {{ shown.cost_usd|usd }}{% if shown.round_cost %} for the round{% endif %}{% if shown.earlier_usd %}, {{ shown.earlier_usd|usd }} of it in an earlier try{% endif %}{% elif shown.tokens %} · {{ shown.tokens|tokens }} tokens{% endif %}{% if shown.outcome == 'discarded' %} · <span class="v discarded">discarded</span>{% endif %} · {% if shown.verdict %}<span class="v {{ shown.verdict }}">{{ shown.verdict }}{% if shown.stop_reason %}: {{ shown.stop_reason|replace('_', ' ') }}{% endif %}</span>{% else %}<span class="v live">under way</span>{% endif %}{% if shown.commit %} · commit <code>{{ shown.commit[:10] }}</code>{% endif %} · {{ shown.findings_open }} open, {{ shown.findings_closed }} closed</span>
+  <span class="facts">{% if shown.mode %}{{ shown.mode }} round · {% endif %}{{ shown.started|stamp }}{% if shown.minutes is not none %} · {{ shown.minutes }} min{% endif %}{% if shown.cost_usd %} · {{ shown.cost_usd|usd }}{% if shown.round_cost %} for the round{% endif %}{% if shown.earlier_usd %}, {{ shown.earlier_usd|usd }} of it in an earlier try{% endif %}{% elif shown.tokens %} · {{ shown.tokens|tokens }} tokens{% endif %}{% if shown.outcome == 'discarded' %} · <span class="v discarded">discarded</span>{% endif %} · {% if shown.verdict %}<span class="v {{ shown.verdict }}">{{ shown.verdict }}{% if shown.stop_reason %}: {{ shown.stop_reason|replace('_', ' ') }}{% endif %}</span>{% else %}<span class="v live">under way</span>{% endif %}{% if shown.commit %} · commit <code class="hash" title="{{ shown.commit }}">{{ shown.commit }}</code>{% endif %} · {{ shown.findings_open }} open, {{ shown.findings_closed }} closed</span>
 </div>
 {% if shown.all_metrics %}
 <p class="metrics">{% for m in shown.all_metrics %}<span class="{{ 'met' if m.met is true else ('short' if m.met is false else '') }}"><b>{{ m.value|figure(m.unit) }}</b> {{ m.name|replace('_', ' ') }}{% if m.target is not none %} <span class="grey">target {{ m.target|figure(m.unit) }}</span>{% endif %}</span>{% endfor %}</p>
@@ -126,6 +126,20 @@
 </table>
 </div>
 {% elif shown.running %}<p class="note">No step has reported yet.</p>{% endif %}
+{% set found = namespace(checks=[]) %}{% for item in state.items %}{% for check in item.checks if check.round == shown.number %}{% set found.checks = found.checks + [(item.name, check)] %}{% endfor %}{% endfor %}
+{% if found.checks %}
+<div class="card flush">
+<table class="checks">
+  <caption>Checks of this round</caption>
+  <thead><tr><th scope="col">Item</th><th scope="col">Check</th><th scope="col">Result</th><th scope="col">By</th><th scope="col">What it found</th><th scope="col">File</th></tr></thead>
+  <tbody>
+  {% for name, check in found.checks %}
+  <tr><td class="item">{{ name }}</td><td>{{ check.kind }}</td><td><span class="res {{ check.result }}">{{ check.result }}</span></td><td>{{ check.who }}</td><td>{{ check.finding }}</td><td>{{ file_link(check.evidence, 'evidence') }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
 {% if shown.summary or shown.next or shown.questions %}
 <div class="outcome">
   {% if shown.summary %}<div class="card"><p class="eyebrow">Verdict{% if shown.verdict_artifact %} · {{ file_link(shown.verdict_artifact, 'all of it') }}{% endif %}</p><p>{{ shown.summary }}</p></div>{% endif %}
@@ -180,7 +194,7 @@
   <tr{% if mark is false %} class="forged"{% endif %}>
     <td class="num">{{ item.entry.ts|stamp }}<span class="grey"> · {{ item.entry.ts|ago }}</span></td>
     <td><span class="st">{{ item.entry.kind }}</span></td>
-    <td class="sum">{{ item.entry.text or 'Stop after the current round.' }}{% if item.entry.choice %} <span class="grey">(picked option {{ item.entry.choice }})</span>{% endif %}{% if item.entry.round %} <span class="grey">· round {{ item.entry.round }}</span>{% endif %}</td>
+    <td class="sum">{{ item.entry.text or said_without_text[item.entry.kind] }}{% if item.entry.choice %} <span class="grey">(picked option {{ item.entry.choice }})</span>{% endif %}{% if item.entry.round %} <span class="grey">· round {{ item.entry.round }}</span>{% endif %}</td>
     <td>{% if item.read %}<span class="st ok"><i class="mark ok"></i>taken</span>{% else %}<span class="st"><i class="mark"></i>not yet</span>{% endif %}</td>
     <td>{% if mark is true %}this board{% elif mark is false %}<b class="bad">not from the board</b>{% else %}<span class="grey">unknown</span>{% endif %}</td>
   </tr>
@@ -191,7 +205,7 @@
 {% if state.inbox|length > rows_shown %}<p class="note">The newest {{ rows_shown }} of {{ state.inbox|length }} messages are listed; all of them are in <code>inbox.jsonl</code>.</p>{% endif %}
 <p class="note">A line marked "not from the board" was written into <code>inbox.jsonl</code> by something else, an agent of the loop perhaps. A loop that checks <code>signed</code> ignores it.</p>
 {% else %}
-<p class="empty">Nothing sent yet. An answer, a note or a stop from this page shows here.</p>
+<p class="empty">Nothing sent yet. An answer, a note, a pause or a stop from this page shows here.</p>
 {% endif %}
 {% elif tab == 'items' %}
 {% if not state.items %}<p class="empty tabbed">This loop reports no items. A loop that evaluates a list of things sends a <code>check</code> event per check.</p>{% endif %}
@@ -227,7 +241,8 @@
   <a class="kpi" href="{{ here }}?tab=rounds"><b>{{ state.rounds|length }}{% if manifest.round_cap %}<sup>/ {{ manifest.round_cap }}</sup>{% endif %}</b><span>rounds{% if manifest.round_cap %}, of the cap{% endif %}</span>{{ cap_bar('rounds') }}</a>
   <a class="kpi" href="{{ here }}?tab=findings"><b>{{ state.open_findings|length }}</b><span>findings open now</span></a>
   <div class="kpi"><b>{{ state.minutes|minutes or '0 min' }}</b><span>in finished rounds{% if manifest.runtime_cap_minutes %}, cap {{ manifest.runtime_cap_minutes|minutes }}{% endif %}</span>{{ cap_bar('runtime') }}</div>
-  <div class="kpi"><b>{{ state.cost_usd|usd or '$0' }}</b><span>reported cost{% if manifest.cost_cap_usd %}, cap {{ manifest.cost_cap_usd|usd }}{% endif %}{% if state.tokens %}, {{ state.tokens|tokens }} tokens{% endif %}</span>{{ cap_bar('cost') }}</div>
+  <div class="kpi"><b>{{ state.cost_usd|usd or '$0' }}</b><span>reported cost{% if manifest.cost_cap_usd %}, cap {{ manifest.cost_cap_usd|usd }}{% endif %}</span>{{ cap_bar('cost') }}</div>
+  {% if state.tokens or manifest.token_cap %}<div class="kpi" title="tokens in and out, cache reads and cache writes, as the loop reported them"><b>{{ state.tokens|tokens or '0' }}</b><span>tokens{% if manifest.token_cap %}, cap {{ manifest.token_cap|tokens }}{% endif %}</span>{{ cap_bar('tokens') }}</div>{% endif %}
   {% for bar in caps if bar.name.startswith('start ') %}<div class="kpi"><b>{{ bar.used }}<sup>/ {{ bar.cap }}</sup></b><span>{{ bar.name|replace(', rounds', '') }}: rounds</span>{{ cap_bar(bar.name) }}</div>{% endfor %}
   {% if graph %}<a class="kpi" href="#steps"><b>{{ manifest.steps|length }}</b><span>steps a round, {{ manifest.steps|selectattr('kind', 'equalto', 'review')|list|length }} of them reviewers</span></a>{% endif %}
 </section>
@@ -268,7 +283,7 @@
     {% if state.inbox %}
     <ul class="plain">
       {% for item in state.inbox|reverse %}{% if loop.index <= 3 %}
-      <li><span class="tag">{{ item.entry.kind }} · {{ 'read' if item.read else 'not read yet' }}</span><span class="body">{{ item.entry.text or 'Stop after the current round.' }} <span class="grey">{{ item.entry.ts|ago }}</span></span></li>
+      <li><span class="tag">{{ item.entry.kind }} · {{ 'read' if item.read else 'not read yet' }}</span><span class="body">{{ item.entry.text or said_without_text[item.entry.kind] }} <span class="grey">{{ item.entry.ts|ago }}</span></span></li>
       {% endif %}{% endfor %}
     </ul>
     {% if state.inbox|length > 3 %}<p class="more-link"><a href="{{ here }}?tab=inbox">All {{ state.inbox|length }} messages</a></p>{% endif %}
@@ -300,9 +315,23 @@
     </form>
     {% else %}<p class="grey">This loop names no command the board could start. Start it where it lives, from its own repository.</p>{% endif %}
     {% set startable = start and not alive and not command.problem %}
-    {% if startable or state.status in stoppable or state.stop_requested or alive %}
+    {% set held = state.status == 'paused' or state.pause_requested %}
+    {% set resume_waits = state.status == 'paused' and state.resume_requested %}
+    {% if state.pause_requested and state.status != 'paused' %}<p class="flash warn" role="status">A Pause is waiting for the loop to take it: it stands still once it next reads its inbox. Resume takes the pause back.</p>{% endif %}
+    {% if startable or held or state.status in stoppable or state.stop_requested or alive %}
     <div class="acts">
       {% if startable %}<button type="submit" form="start-loop">Start</button>{% endif %}
+      {% if held %}
+      <form method="post" action="{{ url_for('loop_resume', repo_key=view.repo.key, loop_id=view.loop_id) }}">
+        <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="tab" value="{{ tab }}">
+        <button type="submit" class="quiet"{% if resume_waits %} disabled{% endif %}>{{ 'Resume is waiting for the loop' if resume_waits else 'Resume' }}</button>
+      </form>
+      {% elif can_pause(state) %}
+      <form method="post" action="{{ url_for('loop_pause', repo_key=view.repo.key, loop_id=view.loop_id) }}">
+        <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="tab" value="{{ tab }}">
+        <button type="submit" class="quiet">Pause</button>
+      </form>
+      {% endif %}
       {% if state.status in stoppable or state.stop_requested %}
       <form method="post" action="{{ url_for('loop_stop', repo_key=view.repo.key, loop_id=view.loop_id) }}">
         <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="tab" value="{{ tab }}">

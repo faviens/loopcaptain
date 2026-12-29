@@ -31,6 +31,38 @@ class Project:
         return sum(1 for view in self.views if view.state and view.state.question)
 
 
+#: The most a row says of a goal or a next step: a loop may write pages into either.
+TOWARD_CHARS = 300
+
+
+@dataclass(frozen=True)
+class Toward:
+    """What a loop works toward, as a row says it: each text on one line, "" where the loop gave none."""
+
+    goal: str = ""
+    next: str = ""
+
+
+def toward(view: LoopView) -> Toward:
+    """The first line of the loop's goal, and what its last finished round said comes next.
+
+    An earlier round's `next` is not carried on: the last finished round is the one that knows.
+    Each text is cut at `TOWARD_CHARS`, with an ellipsis; the loop's page has all of it."""
+    state = view.state
+    if state is None:
+        return Toward()
+    lines = [" ".join(line.split()) for line in state.manifest.brief.goal.splitlines()]
+    finished = [round_ for round_ in state.rounds if not round_.running]
+    return Toward(
+        goal=cut(next((line for line in lines if line), "")),
+        next=cut(" ".join(finished[-1].next.split())) if finished else "",
+    )
+
+
+def cut(text: str) -> str:
+    return text if len(text) <= TOWARD_CHARS else text[: TOWARD_CHARS - 1].rstrip() + "…"
+
+
 def main_checkout(folder: Path) -> Path:
     """The main checkout a folder belongs to: itself, or for a worktree the one it was added from.
 
@@ -110,12 +142,16 @@ TROUBLE = frozenset({"stalled", "failed", "capped"})
 
 
 def needs_look(view: LoopView) -> bool:
-    """A loop the person should look at: stalled, failed or capped, or going round without progress."""
+    """A loop the person should look at: stalled, failed or capped, or going round without progress.
+
+    A loop the person paused is none of these, however long it is silent."""
     if view.state is None:
         return True
     status = view.state.status
     if status in TROUBLE:
         return True
+    if status == "paused":
+        return False  # it stands still because the person said so
     return status not in FINISHED and bool(no_progress_signs(view.state))
 
 
