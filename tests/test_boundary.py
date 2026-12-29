@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import types
 from collections.abc import Iterator
 from pathlib import Path
@@ -127,7 +128,9 @@ def test_a_far_year_or_a_number_that_is_not_finite_reads_as_a_done_loop_on_every
 
     page = client.get("/loop/other-repo/odd")
     assert page.status_code == 200 and 'class="pill done"' in page.text
-    assert "inf" not in page.text.lower().replace("info", "") and "nan" not in page.text.lower()
+    # The form token is random letters and may spell either word, so values of fields are left out.
+    shown = re.sub(r'value="[^"]*"', "", page.text.lower())
+    assert not re.search(r"\b(inf|infinity|nan)\b", shown)
     for tab in ("rounds", "inbox", "checks"):
         assert client.get(f"/loop/other-repo/odd?tab={tab}").status_code == 200, tab
     assert client.get("/?finished=1").status_code == 200
