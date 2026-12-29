@@ -22,12 +22,22 @@ import stat
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 from loopcaptain.board.command import named_files, read_command
-from loopcaptain.board.discover import Repo, git_common_dir, safe_key
+from loopcaptain.board.discover import (
+    Config,
+    LoopView,
+    Repo,
+    find_repos,
+    git_common_dir,
+    load_loop,
+    loops_of,
+    put_aside,
+    safe_key,
+)
 from loopcaptain.protocol.models import Manifest, now
 from loopcaptain.protocol.signing import KEY_ENV, board_keys, hand_out, key_path
 from loopcaptain.protocol.store import StoreError, loop_dir
@@ -408,3 +418,16 @@ class Runner:
             log.warning("cannot read %s: %s", path.name, error)
             return ""
         return "\n".join(text.splitlines()[-LOG_TAIL_LINES:])
+
+
+def views_as_shown(config: Config, runner: Runner, at: datetime | None = None) -> list[LoopView]:
+    """Every watched loop as the board shows it at `at`: a loop whose process the board started
+    and which is alive reads as running, and a loop the config hides is marked hidden. The pages
+    and the notifier both read the loops through this, so neither sees a status the other does not."""
+    views = []
+    for repo in find_repos(config):
+        for home, loop_id in loops_of(repo):
+            process = runner.process(home, loop_id)
+            view = load_loop(home, loop_id, at, process_alive=bool(process and process.alive))
+            views.append(replace(view, hidden=put_aside(config, home, loop_id)))
+    return views

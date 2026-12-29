@@ -217,6 +217,18 @@ loopcaptain hook-config [-h] [--checkout CHECKOUT] [agent]
 | `agent` | claude-code, codex |
 | `--checkout` | the folder of this repository, if run from one |
 
+## `notify`
+
+Say where the board sends its messages, the address shown as its host alone.
+
+```text
+loopcaptain notify [-h] [--test]
+```
+
+| Argument | Meaning |
+|---|---|
+| `--test` | send one test message to that address |
+
 ## `spec`
 
 Print LOOPS.md, the protocol to paste into a loop.

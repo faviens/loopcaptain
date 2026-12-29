@@ -174,6 +174,20 @@ def config_in_use(cwd: Path | None = None) -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
+def own_config() -> Path | None:
+    """The config that is the person's own and no checkout's: the file `LOOPCAPTAIN_CONFIG` names,
+    else the one in their config folder; None where there is none.
+
+    What may send something off the machine is read from this file alone. A config beside the
+    working folder comes with a checkout, and one a repository ships must not be able to say
+    where the words of every watched loop go.
+    """
+    if os.environ.get(CONFIG_ENV):
+        return config_in_use()
+    path = USER_CONFIG.expanduser()
+    return path if path.is_file() else None
+
+
 def load_config(cwd: Path | None = None) -> Config:
     path = config_in_use(cwd)
     if path is not None:
@@ -188,7 +202,7 @@ def parse_config(path: Path) -> Config:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, ValueError, RecursionError, yaml.YAMLError) as error:
         # ValueError: bytes that are not UTF-8 text. RecursionError: nesting deeper than the parser goes.
-        raise StoreError(f"{path.name}: {error}") from error
+        raise StoreError(f"{path.name}: {unparsed(error)}") from None
     if not isinstance(data, dict):
         raise StoreError(f"{path.name}: expected `roots:` and `repos:` lists")
 
@@ -211,6 +225,15 @@ class Unreadable:
 
     path: Path
     message: str
+
+
+def unparsed(error: BaseException) -> str:
+    """Why a config could not be read, without a word of it: the parser's own text quotes the line
+    it stopped at, which may be the `notify` address. Only the place is said."""
+    if not isinstance(error, yaml.YAMLError):
+        return reason(error)
+    mark = getattr(error, "problem_mark", None)
+    return f"not valid YAML at line {mark.line + 1}, column {mark.column + 1}" if mark else "not valid YAML"
 
 
 def reason(error: BaseException) -> str:
@@ -436,8 +459,8 @@ def read_lists(target: Path) -> tuple[str, dict[str, object]]:
         loaded = yaml.safe_load(text) or {}
     except (OSError, ValueError, RecursionError, yaml.YAMLError) as error:
         raise StoreError(
-            f"{target}: cannot be read as a config, nothing was written ({reason(error)})"
-        ) from error
+            f"{target}: cannot be read as a config, nothing was written ({unparsed(error)})"
+        ) from None
     if not isinstance(loaded, dict) or not all(isinstance(loaded.get(key) or [], list) for key in LISTS):
         raise StoreError(f"{target}: expected `roots:` and `repos:` lists; nothing was written")
     return text, loaded
@@ -522,7 +545,15 @@ def edit_config(path: Path, *, add: tuple[str, str] | None = None, remove: str |
         # Written anew, without its comments, only where the lists were not one item per line. Beside
         # its place and moved in: a write that stops half-way leaves the config a person wrote whole.
         draft = target.with_name(f"{target.name}.tmp")
-        draft.write_text(text or yaml.safe_dump({**loaded, **data}, sort_keys=False), encoding="utf-8")
+        # A config that is the user's alone stays so: it may hold the `notify` address. The draft
+        # is never wider than the file it replaces; a new file gets what the user's mask gives.
+        mode = stat.S_IMODE(target.stat().st_mode) if target.is_file() else None
+        draft.unlink(missing_ok=True)
+        descriptor = os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            if mode is not None:
+                os.fchmod(descriptor, mode)
+            handle.write(text or yaml.safe_dump({**loaded, **data}, sort_keys=False))
         os.replace(draft, target)
     except OSError as error:
         raise StoreError(f"{target}: cannot be written ({reason(error)})") from error
