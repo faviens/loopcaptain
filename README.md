@@ -17,9 +17,10 @@ change.
 
 Try it without installing: `uvx loopcaptain demo`, then `uvx loopcaptain serve`.
 No telemetry and no account: the board reads files on this machine and sends
-nothing anywhere by itself. Two things are yours to set: an address under
-`notify:` in the board's config gets a message when a loop asks or stops
-short, and a device you let in with `serve --host-name` gets the pages.
+nothing anywhere by itself. Three things are yours to turn on: an address
+under `notify:` in the board's config gets a message when a loop asks or
+stops short, a Telegram bot of your own tells your chat and takes your
+answer, and a device you let in with `serve --host-name` gets the pages.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">

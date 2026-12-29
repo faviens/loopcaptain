@@ -1713,7 +1713,7 @@ def test_a_file_over_the_size_the_board_renders_is_named_not_read(client: TestCl
 
 
 def test_a_reply_over_the_longest_the_board_sends_is_not_sent(client: TestClient, scan: Path) -> None:
-    from loopcaptain.board.app import MAX_REPLY_CHARS
+    from loopcaptain.board.answer import MAX_REPLY_CHARS
 
     form = {"token": token_of(client), "text": "x" * (MAX_REPLY_CHARS + 1)}
     refused = client.post("/loop/some-repo/scan/reply", data=form)

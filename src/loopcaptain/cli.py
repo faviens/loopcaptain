@@ -229,6 +229,55 @@ def serve_board(port: int, host_names: list[str] | tuple[str, ...] = ()) -> int:
     return 0
 
 
+def run_telegram(args: argparse.Namespace) -> int:
+    import logging
+    import os
+    import secrets
+
+    from loopcaptain.board.discover import config_target, load_config
+    from loopcaptain.board.steer import state_home
+    from loopcaptain.notify.bridge import Bridge
+    from loopcaptain.notify.settings import add_chat, load_settings
+    from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
+
+    token = os.environ.get(TOKEN_ENV, "")
+    if not token:
+        raise StoreError(f"set {TOKEN_ENV} to the token BotFather gave your bot")
+    source = load_config().source or config_target()
+    settings = load_settings(source)
+    bridge = Bridge(
+        Bot(https_transport(token)), settings, load_config, state_home(), reload=lambda: load_settings(source)
+    )
+    if args.pair:
+        code = secrets.token_hex(5)
+        sys.stdout.write(f"within five minutes, send this to your bot from Telegram: {code}\n")
+        sys.stdout.flush()
+        try:
+            sender = bridge.pair(code)
+        except TelegramError as problem:
+            raise StoreError(f"pairing failed: {problem}") from None
+        # The code is typed into a chat anyone can open with the bot's name: the person at the
+        # terminal says whether the chat it came from is theirs.
+        sys.stdout.write(f"the code came from {sender.name}, chat id {sender.chat}\n")
+        sys.stdout.write("allow this chat to read and steer your loops? type yes: ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            raise StoreError("the chat was not added: nothing was written")
+        add_chat(source, sender.chat)
+        sys.stdout.write(f"paired; the chat is allowed in {as_written(source)}\n")
+        try:
+            bridge.welcome(sender.chat)
+        except TelegramError as problem:
+            sys.stdout.write(f"the chat could not be told so: {problem}\n")
+        return 0
+    if not settings.chats:
+        raise StoreError("no chat is allowed yet: run `loopcaptain telegram --pair` first")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    sys.stdout.write(f"telling {len(settings.chats)} chat(s) about your loops; Ctrl-C ends it\n")
+    bridge.run()
+    return 0
+
+
 def notify_lines() -> list[str]:
     """Where the board sends its messages, the address shown as its host alone; nothing where
     no address is set."""
@@ -412,6 +461,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("spec", help="print LOOPS.md, the protocol to paste into a loop")
     commands.add_parser("mcp", help="run the MCP server on stdio")
+
+    telegram = commands.add_parser(
+        "telegram", help="message a Telegram chat when a loop needs you, and take answers back"
+    )
+    telegram.add_argument(
+        "--pair", action="store_true", help="allow the private chat that sends the code this prints"
+    )
     return parser
 
 
@@ -776,6 +832,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "hook-config": run_hook_config,
     "spec": run_spec,
     "mcp": run_mcp,
+    "telegram": run_telegram,
     "notify": run_notify,
 }
 

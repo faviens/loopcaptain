@@ -29,7 +29,7 @@ Absent by default: without it the board sends nothing anywhere. With it,
 a running board posts one message to the address when a loop of a watched
 repository asks a question, when a question ran out to its default, and
 when a loop fails, goes quiet, reaches a cap, stops short of its goal or
-ends. [Setup, section 7](../setup.md#7-be-told-when-a-loop-needs-you)
+ends. [Setup, section 6](../setup.md#6-be-told-when-a-loop-needs-you)
 says what a message holds and which receivers take it.
 
 The section is read from your own config only:
@@ -66,4 +66,5 @@ restart. `loopcaptain notify` shows it with the address cut to its host,
 | `LOOPCAPTAIN_CONFIG` | see above | the config file |
 | `LOOPCAPTAIN_STATE` | `$XDG_STATE_HOME/loopcaptain`, else `~/.local/state/loopcaptain` | records and logs of loops the board started, the confirmed start commands, which messages were sent to the `notify` address; a second board on the machine may share it, each sees what the other started and what the other sent; two boards that look at the same moment may, rarely, both send one message |
 | `LOOPCAPTAIN_INBOX_KEY` | `~/.config/loopcaptain/inbox.key` | where the board's keys are: this file is the one key of earlier versions, and `board.key` and `keys/` lie beside it; the helper finds its loop's key from the same name |
+| `LOOPCAPTAIN_TELEGRAM_TOKEN` | none | the token of the bot `loopcaptain telegram` speaks through; read from the environment only, never written to a file or a log, and not passed to a started loop |
 | `LOOPCAPTAIN_MCP_ROOTS` | none | more folders, separated by `:`, under which the MCP tools may write |

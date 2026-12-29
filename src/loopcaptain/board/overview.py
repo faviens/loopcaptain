@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from loopcaptain.board.discover import LoopView, Repo, git_branch
+from loopcaptain.board.discover import (
+    LoopView,
+    Repo,
+    git_branch,
+)
 from loopcaptain.board.filters import place
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.state import no_progress_signs

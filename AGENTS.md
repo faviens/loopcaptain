@@ -112,7 +112,8 @@ timed loop of an agent with a Stop hook needs no tool call at all:
    device let in under `serve --host-name` and, where the person sets
    an address under `notify:` in their own config, one message to that
    address when a loop asks, fails, goes quiet, reaches a cap, stops
-   short or ends (`loopcaptain notify --test` tries it). See
+   short or ends (`loopcaptain notify --test` tries it). A person who
+   runs `loopcaptain telegram` is told in the chats they paired. See
    [SECURITY.md](SECURITY.md).
 
 ---

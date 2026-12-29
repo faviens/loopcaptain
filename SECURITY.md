@@ -64,8 +64,9 @@ reaches a loop:
    loop alone, naming the loop, so a loop can tell the person from an
    agent that writes files in its repository. The keys are files in
    `~/.config/loopcaptain/`: `board.key`, the secret every loop's key is
-   made from, which only the board reads, and `keys/`, one file per loop
-   folder, which that loop reads. A loop that holds its key can sign for
+   made from, which the board reads and, when it is run, the Telegram
+   bridge (item 9), and `keys/`, one file per loop folder, which that
+   loop reads. A loop that holds its key can sign for
    its own inbox and for no other loop's. The board's own status ignores
    a line whose signature fails. `inbox.key`, the one key of earlier
    versions, still signs a second mark, `sig`, for loops with a helper
@@ -85,7 +86,8 @@ reaches a loop:
    public tunnel or a forwarded port): the entry key would then be all
    that stands between the internet and a command on your machine. No
    page loads anything from another origin. By itself the board sends
-   nothing off the machine. Two settings of the person's make it send.
+   nothing off the machine. Two settings of the person's make it send;
+   the Telegram bridge is a process of its own (item 9).
    With `--host-name`, the pages, and what they show of the watched
    repositories, go to the devices let in under `--host-name`, through
    that proxy, and nowhere else. With an address under `notify:`,
@@ -149,6 +151,38 @@ reaches a loop:
    another web server on `127.0.0.1` that you open in the same browser
    receives the board's cookie while that board runs; the cookie, like the
    key, changes at each start.
+9. **Telegram, only when turned on:** nothing is sent to Telegram
+   unless `loopcaptain telegram` is run. That process, the bridge, is
+   separate from `serve` and from the `notify` address of item 6. It sends a message to the chats in
+   `telegram.chats` when a loop needs the person, and asks Telegram for
+   presses and replies; Telegram never calls in.
+   **What leaves:** Telegram can read every message. With
+   `text: minimal`, the default, a message carries the loop's title,
+   the repository's folder name, the round, the status, a deadline and,
+   with `board_url`, a link holding the loop's id. The title comes from
+   `loop.json` and the names from the repository, so whoever writes
+   those files chooses these words: minimal keeps the question, its
+   choices, its default and the loop's last line on the machine, not
+   every text a loop controls. `text: full` sends those too, the
+   labels of the choices as buttons.
+   **What comes in:** a press or a reply is taken only from a private
+   chat listed in `telegram.chats`; a group's id is refused in the
+   config. It ends in the same checked, signed inbox line as the
+   board's forms, and nothing from a chat can start a loop. Whoever
+   holds that Telegram account, or the bot's token, can answer and
+   stop loops; a chat is added only after the person at the terminal
+   has seen who sent the pairing code and typed `yes`. A chat taken
+   off `telegram.chats` is told and heard no longer within one pass
+   of the bridge, about half a minute, without a restart. While the
+   config cannot be read, the bridge sends and accepts nothing.
+   **What the bridge holds:** to sign those lines it reads `board.key`
+   and writes the loops' keys, as the board does, so the bridge
+   process holds the board's signing key material for as long as it
+   runs. The bot token comes from `LOOPCAPTAIN_TELEGRAM_TOKEN`, is
+   never written to a file, a log or an error message, and is not
+   passed to a started loop. What the bridge remembers (which button
+   means what, what was sent) is in `telegram.json` in the state
+   folder, readable by the user only.
 
 ## Reporting a vulnerability
 

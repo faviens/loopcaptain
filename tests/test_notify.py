@@ -73,7 +73,8 @@ class Bench:
 
     def views(self, at: datetime) -> list[LoopView]:
         found = [
-            load_loop(Repo("some-repo", self.repo), loop_id, at=at) for loop_id in store.loop_ids(self.repo)
+            load_loop(Repo("some-repo", self.repo), loop_id, at=at, keep_later=True)
+            for loop_id in store.loop_ids(self.repo)
         ]
         return [replace(view, hidden=self.hidden) for view in found]
 

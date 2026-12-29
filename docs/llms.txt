@@ -6,7 +6,8 @@
 > shows where each loop stands, what it cost and what waits for a person, and writes the
 > person's answer, note or stop back. No dependency, no cloud,
 > nothing leaves the machine except to the devices the person lets in
-> and, where the person sets one, messages to a `notify` address.
+> and, where the person sets them up, messages to a `notify` address
+> or a Telegram chat.
 
 ## Start
 

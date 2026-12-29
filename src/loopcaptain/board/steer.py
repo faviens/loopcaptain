@@ -428,6 +428,7 @@ def views_as_shown(config: Config, runner: Runner, at: datetime | None = None) -
     for repo in find_repos(config):
         for home, loop_id in loops_of(repo):
             process = runner.process(home, loop_id)
-            view = load_loop(home, loop_id, at, process_alive=bool(process and process.alive))
+            alive = bool(process and process.alive)
+            view = load_loop(home, loop_id, at, process_alive=alive, keep_later=True)
             views.append(replace(view, hidden=put_aside(config, home, loop_id)))
     return views

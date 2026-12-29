@@ -931,9 +931,9 @@ machine could then reach the board. One session for every host: a
 cookie belongs to the host name the browser used, so the second
 device could never enter. Email, SMS and Signal as the way to steer.
 A channel that carries questions and answers to the phone instead of
-the pages (a chat bridge) is a separate piece, not part of the board's
-pages; a push service such as ntfy is reached by the `notify` address
-of section 46, which only sends.
+the pages is a separate piece, not part of the board's pages: the
+chat bridge of section 47. A push service such as ntfy is reached by
+the `notify` address of section 46, which only sends.
 
 **What it costs.** The entry address has to reach the phone by hand at
 every start of `serve`. An entry address that is printed and never
@@ -1241,3 +1241,51 @@ system's resolver lets it. The record of what was sent is written after each mes
 that arrived, so a board ended in the middle of a pass sends none of that pass again. Two
 boards over one state folder read the record before each pass and before each write, without
 a lock: where both look before either has written, both may send one message.
+
+## 47. The board may tell a chat the person turned on, and takes answers back only as inbox lines
+
+**Decision.** `loopcaptain telegram` (`src/loopcaptain/notify/`) reads the
+loops as the pages do (`views_as_shown` in `board/steer.py`: a loop the
+board started and that is alive is running, a hidden or long-dead one
+is no alarm), sends one message per new piece of news (each open
+question, a round that failed, went silent or waits, capped, done,
+stopped) to the chats in `telegram.chats`, and long-polls Telegram for
+button presses and replies. News is keyed by what it is about (the
+asking of a question; the round and, for an end, its time) and by where
+the repository is, not by its key on the board, which changes when a
+second folder of the same name is watched; buttons find their loop the
+same way. News is sent once
+and remembered after the status has passed; the first run tells only
+what waits for the person then (an open question, a step that needs
+them, a round that ended on `wait`), not what failed, went silent or
+ended before, and so does the first sight of a loop later
+(a repository newly watched, a loop unhidden). A message Telegram refuses as wrong is tried
+three times with the buttons made for it once, then given up and
+logged, and holds no other back. News that no chat took is not counted
+as sent: where every chat is gone for good (the bot blocked, the chat
+deleted) it is tried for a day, then given up the same way. An answer goes through
+`board/answer.py`, the code the board's forms use, and becomes a
+signed `reply` or `stop` line, so the bridge process reads the board's
+signing secret. By default a message holds the loop's title and status
+only (`text: minimal`). A chat is paired only after the person at the
+terminal has seen who sent the code and agreed.
+
+**Why.** A loop that waits for an answer while the person is away
+wastes hours. A push to the phone is the one thing a page cannot do. A
+Telegram bot works on both phone platforms, needs no account beyond the
+app, and polling means nothing on this machine listens. Sharing one
+answer path keeps the checks (a closed question, a withdrawn choice, a
+stop sent twice) in one place.
+
+**Rejected.** ntfy: its buttons call a URL from the phone, so the board
+would have to be reachable first; a message without buttons reaches it
+through the `notify` address of section 46. Email and SMS: no
+buttons, and a reply has to be parsed or needs a public webhook. Signal:
+no bot interface. A webhook: a port open to Telegram. Starting a loop
+from a chat: Start runs a command, and a chat is a weaker proof of who
+pressed than the page on the person's own machine. The full question by
+default: Telegram can read a bot's chats, so loop text leaves the
+machine only when the person says so. A general notifier with Telegram
+as one channel among several: this bridge also takes answers back,
+which the send-only `notify` address of section 46 does not, and
+neither depends on the other.

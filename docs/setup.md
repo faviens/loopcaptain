@@ -129,40 +129,13 @@ loopcaptain serve --host-name <machine>.<tailnet>.ts.net
    over plain HTTP.
 7. A sleeping laptop has no board, on any device.
 
-## 6. The key your answers are signed with
+## 6. Be told when a loop needs you
 
-The board signs every line it writes into a loop's `inbox.jsonl` with a
-key of that loop alone. The keys are files in the board's config folder,
-never in a repository:
-
-| File in `~/.config/loopcaptain/` | Holds | Read by |
-|---|---|---|
-| `board.key` | the secret every loop's key is made from, made when `serve` first starts | the board only |
-| `keys/<name>.key` | the key of one loop folder; `<name>` is a digest of the folder's place | that loop, and the board |
-| `keys/<name>.earlier` | the marks of the lines that loop's inbox held under the earlier key when its key was first made; nothing is added later | the board |
-| `inbox.key` | the one key of earlier versions, still used for `sig` | a loop with a helper pasted before each loop had a key |
-
-A loop stores no key. Its helper works out the name of its own file from
-the place of its `.loops/<loop-id>/` folder and reads that file, so it
-can refuse a stop or an answer the board did not write, and it cannot
-sign for any other loop. The board writes a loop's file when it first
-sees the loop, and before it starts it. A loop the board starts gets
-`LOOPCAPTAIN_INBOX_KEY`, which says where the folder is and holds no key;
-a loop you start yourself finds the default place. Moving a repository
-gives its loops new keys: answers sent before the move then read as not
-from the board.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/keys-dark.svg">
-  <img alt="Who holds which key: the board makes a key for each loop folder from its secret and puts each in a file of its own; an answer for loop two is signed with loop two's key and taken; a stop that loop two signs for loop one with the one key it holds reads there as signed False." src="assets/keys-light.svg">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/steer-dark.svg">
-  <img alt="How steering reaches a loop: an answer or a stop is appended to the loop's inbox.jsonl as a line signed with that loop's own key, which the loop's helper checks before it acts; Start runs the loop's own commands.start without a shell, with a minimal environment that says where the keys are, and keeps its records in the state folder." src="assets/steer-light.svg">
-</picture>
-
-## 7. Be told when a loop needs you
+Two things reach you away from the browser tab, and they can run side
+by side. The `notify:` setting of this section only sends, one message
+to any address that takes a POST, and you answer on the board; the
+Telegram bot of section 7 also takes your answer back, through buttons
+and replies, and needs a bot of your own.
 
 The board can post a message to one address of yours, so a question
 reaches you when the browser tab is closed. It is off until you set it,
@@ -240,6 +213,101 @@ loopcaptain notify --test     # sends one test message there
    of that loop's oldest. At most 100 wait in all: beyond that a newer
    one takes the place of the oldest of the loop with the most waiting,
    which may be another loop's.
+
+## 7. Messages on your phone
+
+`loopcaptain telegram` tells you on Telegram when a loop asks you
+something, fails, goes silent or ends, and takes your answer back. It
+calls Telegram and waits for replies; nothing on this machine listens.
+
+1. Create a bot: message `@BotFather` in Telegram, send `/newbot`, keep
+   the token it gives. Keep it in your password manager or keychain, not
+   in a file in a repository.
+2. Pair your chat, once:
+
+   ```bash
+   export LOOPCAPTAIN_TELEGRAM_TOKEN=<token>
+   loopcaptain telegram --pair      # prints a code; send it to your bot
+   ```
+
+   The terminal then shows who sent the code, by name and chat id,
+   and asks; only after `yes` does the chat id go into the config under
+   `telegram.chats`. Check that it is you: anyone who learns the bot's
+   name can write to it. Only a private chat can pair, only listed
+   private chats are heard, and a group's id (below 0) in the list is
+   refused.
+   Stop a running `loopcaptain telegram` before pairing (both would
+   read the bot's updates) and start it again after.
+3. Run it beside the board: `loopcaptain telegram`.
+
+```yaml
+telegram:
+  chats: [123456789]
+  text: minimal                          # or full
+  board_url: https://<machine>.<tailnet>.ts.net
+```
+
+1. `text: minimal`, the default, sends the loop's title, repository,
+   round and status, and a button to stop after this round. Telegram can
+   read what a bot sends, so the question itself goes only with
+   `text: full`, which adds its text and a button per choice, up to
+   eight; where a question has more, the message says how many more are
+   on the board. Reply to the message to answer a question without
+   choices in words. A loop with several open questions
+   gets a message for each. A question the loop waits for only so long
+   names its deadline (in UTC) and, with `text: full`, what the loop
+   goes on with; when the time passes unanswered, one more message
+   says so.
+2. `board_url`, with the board on your phone (section 5), puts a link to
+   the loop's page in each message.
+3. A press or a reply goes through the same checks as the board's forms
+   and ends in the same signed inbox line. A loop can not be started from
+   a chat. Send `/status` for every loop's status.
+4. Each piece of news goes out once; it is tried again while no chat
+   could be reached, for a day where you blocked the bot, so it still
+   arrives after you unblock it. The first time it runs, the bridge tells only
+   what waits for you at that moment (an open question, a step that
+   needs you, a round that ended waiting for you), not every loop that
+   failed, went silent or ended before; the same holds for a repository
+   you start to watch later and for a loop you unhide. A loop that goes silent,
+   wakes and goes silent again in one round is told once for that
+   round; what was sent is kept in
+   `telegram.json` in the board's state folder
+   (`~/.local/state/loopcaptain`, or the folder `LOOPCAPTAIN_STATE`
+   names), wherever it is started from.
+
+## 8. The key your answers are signed with
+
+The board signs every line it writes into a loop's `inbox.jsonl` with a
+key of that loop alone. The keys are files in the board's config folder,
+never in a repository:
+
+| File in `~/.config/loopcaptain/` | Holds | Read by |
+|---|---|---|
+| `board.key` | the secret every loop's key is made from, made when `serve` first starts | the board only |
+| `keys/<name>.key` | the key of one loop folder; `<name>` is a digest of the folder's place | that loop, and the board |
+| `keys/<name>.earlier` | the marks of the lines that loop's inbox held under the earlier key when its key was first made; nothing is added later | the board |
+| `inbox.key` | the one key of earlier versions, still used for `sig` | a loop with a helper pasted before each loop had a key |
+
+A loop stores no key. Its helper works out the name of its own file from
+the place of its `.loops/<loop-id>/` folder and reads that file, so it
+can refuse a stop or an answer the board did not write, and it cannot
+sign for any other loop. The board writes a loop's file when it first
+sees the loop, and before it starts it. A loop the board starts gets
+`LOOPCAPTAIN_INBOX_KEY`, which says where the folder is and holds no key;
+a loop you start yourself finds the default place. Moving a repository
+gives its loops new keys: answers sent before the move then read as not
+from the board.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/keys-dark.svg">
+  <img alt="Who holds which key: the board makes a key for each loop folder from its secret and puts each in a file of its own; an answer for loop two is signed with loop two's key and taken; a stop that loop two signs for loop one with the one key it holds reads there as signed False." src="assets/keys-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/steer-dark.svg">
+  <img alt="How steering reaches a loop: an answer or a stop is appended to the loop's inbox.jsonl as a line signed with that loop's own key, which the loop's helper checks before it acts; Start runs the loop's own commands.start without a shell, with a minimal environment that says where the keys are, and keeps its records in the state folder." src="assets/steer-light.svg">
+</picture>
 
 ## When a loop does not show
 

@@ -34,6 +34,7 @@ from markupsafe import Markup
 
 from loopcaptain.agents import agents, checkout_of
 from loopcaptain.board.access import COOKIE_NAME, ENTER_PATH, HOST, Session, is_open, local_path
+from loopcaptain.board.answer import IDLE_SESSION, MAX_REPLY_CHARS, STOPPABLE, send_reply, send_stop
 from loopcaptain.board.command import files_mark, named_files, read_command
 from loopcaptain.board.discover import (
     Config,
@@ -78,7 +79,6 @@ from loopcaptain.protocol.validate import validate_loop
 log = logging.getLogger("loopcaptain.web")
 
 HERE = Path(__file__).parent
-MAX_REPLY_CHARS = 20_000
 #: A host name the person adds, such as the one `tailscale serve` gives: letters, digits, hyphens, dots.
 HOST_NAME = re.compile(
     r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*"
@@ -95,17 +95,12 @@ DOCS_URL = "https://faviens.github.io/loopcaptain/"
 TABS = ("overview", "rounds", "findings", "items", "inbox")
 #: The two parts of the first page: every loop under its project, and what waits for the person.
 OVERVIEW_TABS = ("loops", "waiting")
-#: The statuses where "Stop after this round" means something: the loop may still start a round.
 #: How many rounds the round grid draws at once, and how many rows a table of findings or
 #: messages: a loop of thousands of rounds is still one page a browser can hold.
 GRID_ROUNDS = 30
 ROWS_SHOWN = 300
 #: A status change further ahead than this is left to a later page load.
 TURN_HORIZON = timedelta(days=7)
-STOPPABLE = frozenset({"running", "sleeping", "stalled", "paused", "waiting", "idle"})
-#: Said after a Stop or a Resume that nothing may be running to read: a session of a coding agent
-#: reads its inbox only when a turn ends, and an idle one has no turn.
-IDLE_SESSION = "An agent session that sits idle does nothing until you write to it in the agent"
 #: The statuses in which a pause can be taken: a paused loop is offered Resume instead, and an
 #: idle one only while it shows life (`can_pause`).
 PAUSABLE = STOPPABLE - {"paused", "idle"}
@@ -553,58 +548,11 @@ def create_app(
     ) -> Response:
         check_token(token, repo_key, loop_id)
         repo, _, view = view_of(repo_key, loop_id)
-        asked = view.state.question if view.state else None
-        if asked_at and (asked is None or asked.asked.isoformat() != asked_at):
-            # The page was drawn for another asking: the loop has asked again, or something else, since.
-            return back(
-                repo_key,
-                loop_id,
-                tab=tab,
-                back_to=back_to,
-                error="Nothing was sent: the loop no longer asks the question this answered.",
-            )
-        picked = next((option for option in asked.options if option.id == choice), None) if asked else None
-        if choice and picked is None:
-            return back(
-                repo_key,
-                loop_id,
-                tab=tab,
-                back_to=back_to,
-                error="Nothing was sent: that choice is no longer offered.",
-            )
-        message = text.strip() or (picked.label if picked else "")
-        if not message:
-            return back(
-                repo_key, loop_id, tab=tab, back_to=back_to, error="Nothing was sent: the reply was empty."
-            )
-        if len(message) > MAX_REPLY_CHARS:
-            return back(
-                repo_key,
-                loop_id,
-                tab=tab,
-                back_to=back_to,
-                error=f"Nothing was sent: over {MAX_REPLY_CHARS} characters.",
-            )
-        question = view.state.question if view.state else None
-        last = view.state.last_round if view.state else None
-        round_ = question.round if question and question.round else (last.number if last else None)
         try:
-            store.append_inbox(
-                repo.path,
-                loop_id,
-                "reply",
-                message,
-                round_,
-                keys=board_keys(),
-                question=asked.id if asked else None,
-                choice=picked.id if picked else None,
-            )
+            note = send_reply(repo, loop_id, view.state, text, choice, asked_at=asked_at)
         except StoreError as problem:
             return back(repo_key, loop_id, tab=tab, back_to=back_to, error=str(problem))
-        status = view.state.status if view.state else ""
-        ended = status in ("done", "failed", "stopped", "capped")
-        when = f"when it is started again: it is {status} now" if ended else "at its next round"
-        return back(repo_key, loop_id, tab=tab, back_to=back_to, note=f"Sent. The loop reads it {when}.")
+        return back(repo_key, loop_id, tab=tab, back_to=back_to, note=note)
 
     @app.post("/loop/{repo_key}/{loop_id}/finding", name="loop_settle")
     def loop_settle(
@@ -668,27 +616,11 @@ def create_app(
     ) -> Response:
         check_token(token, repo_key, loop_id)
         repo, _, view = view_of(repo_key, loop_id)
-        if view.state and view.state.stop_requested:
-            return back(repo_key, loop_id, tab=tab, note="A stop is already waiting for the loop.")
-        if view.state and view.state.status not in STOPPABLE:
-            # Nothing would read it now, and the next start would read it and end at once.
-            status = view.state.status
-            return back(
-                repo_key,
-                loop_id,
-                tab=tab,
-                error=f"No stop was sent: this loop is {status} and starts no further round by itself.",
-            )
         try:
-            store.append_inbox(repo.path, loop_id, "stop", keys=board_keys())
+            note = send_stop(repo, loop_id, view.state)
         except StoreError as problem:
             return back(repo_key, loop_id, tab=tab, error=str(problem))
-        under_way = view.state is not None and view.state.status in ("running", "stalled", "waiting")
-        then = "ends after its current round" if under_way else "reads it at its next start and runs no round"
-        if view.state is not None and view.state.status == "paused":
-            then = "reads it where it stands still and ends"
-        session = "" if under_way else f" {IDLE_SESSION}: it takes the stop when that turn ends."
-        return back(repo_key, loop_id, tab=tab, note=f"Stop sent. The loop {then}.{session}")
+        return back(repo_key, loop_id, tab=tab, note=note)
 
     @app.post("/loop/{repo_key}/{loop_id}/pause", name="loop_pause")
     def loop_pause(
