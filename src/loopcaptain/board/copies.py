@@ -30,6 +30,7 @@ PLAIN = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*"
 MAX_NAME_CHARS = 255
 REPOS_FOLDER = "repos"
 HEARD_FILE = "machine.json"
+REQUESTS_FOLDER = "requests"
 #: A machine that did not answer for this long is named on the first page. The sync asks every
 #: few seconds, so a minute of silence is a machine that is off, or a sync that does not run.
 QUIET_AFTER = timedelta(seconds=60)
@@ -94,3 +95,21 @@ def heard_of(name: str) -> Heard:
     except (OSError, ValueError, AttributeError, TypeError) as error:
         log.warning("unreadable %s of %s: %s", HEARD_FILE, name, error)
         return Heard()
+
+
+def requests_of(name: str) -> Path:
+    """Where a Start or an End for a loop of this machine waits for the sync's next turn."""
+    return folder_of(name) / REQUESTS_FOLDER
+
+
+def waiting_there(machine: str, key: str, loop_id: str) -> str:
+    """What the person asked for a loop on another machine that the sync has not carried yet:
+    "start", "end", or "" where nothing waits."""
+    for path in sorted(requests_of(machine).glob("*.json")):
+        try:
+            wanted = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(wanted, dict) and (wanted.get("key"), wanted.get("loop")) == (key, loop_id):
+            return str(wanted.get("do") or "")
+    return ""

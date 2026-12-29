@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -219,3 +221,64 @@ def test_deliver_without_a_list_of_entries_is_refused(watched: Path) -> None:
     reply = answer({"version": VERSION, "do": "deliver", "key": "some-repo", "loop": "scan"})
 
     assert reply["ok"] is False and "entries" in reply["error"]
+
+
+# ---- starting and ending a loop for another machine's board ----
+
+SLEEP = f"{sys.executable} -c 'import time; time.sleep(60)'"
+
+
+def declare_start(repo: Path, command: str) -> None:
+    manifest = repo / ".loops" / "scan" / "loop.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**data, "commands": {"start": command}}), encoding="utf-8")
+
+
+def ask(do: str, command: str = "", key: str = "some-repo") -> dict[str, Any]:
+    return answer({"version": VERSION, "do": do, "key": key, "loop": "scan", "command": command})
+
+
+@pytest.fixture
+def sleeper(watched: Path) -> Iterator[Path]:
+    """A loop whose start command sleeps; whatever a test started is ended after it."""
+    declare_start(watched, SLEEP)
+    yield watched
+    ask("end")
+
+
+def test_start_runs_the_declared_command_on_this_machine(sleeper: Path) -> None:
+    reply = ask("start", SLEEP)
+
+    assert reply["ok"] is True and "started" in reply["said"] and f"pid {reply['pid']}" in reply["said"]
+    process = only_loop(pull())["process"]
+    assert (process["pid"], process["alive"], process["command"]) == (reply["pid"], True, SLEEP)
+
+
+def test_a_command_other_than_the_declared_one_is_not_started(sleeper: Path) -> None:
+    reply = ask("start", f"{sys.executable} -c pass")
+
+    assert reply["ok"] is False and "changed" in reply["error"]
+    assert only_loop(pull())["process"] is None
+
+
+def test_a_loop_that_runs_is_not_started_a_second_time(sleeper: Path) -> None:
+    ask("start", SLEEP)
+
+    again = ask("start", SLEEP)
+
+    assert again["ok"] is False and "already running" in again["error"]
+
+
+def test_end_signals_the_process_this_machine_started(sleeper: Path) -> None:
+    ask("start", SLEEP)
+
+    reply = ask("end")
+
+    assert reply["ok"] is True and "told to end" in reply["said"]
+    assert ask("end")["ok"] is False
+
+
+def test_nothing_is_started_for_a_loop_this_machine_does_not_watch(sleeper: Path) -> None:
+    reply = ask("start", SLEEP, key="another-repo")
+
+    assert reply["ok"] is False and "watches no loop" in reply["error"]

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from loopcaptain.board.access import HOST
 from loopcaptain.board.app import create_app
-from loopcaptain.board.copies import folder_of
+from loopcaptain.board.copies import folder_of, requests_of
 from loopcaptain.board.discover import find_repos, load_config, load_loop
 from loopcaptain.board.steer import Runner
 from loopcaptain.machines.sync import turn
@@ -258,3 +258,76 @@ def test_an_answer_from_the_board_is_written_into_the_copy(board: TestClient, fa
     assert sent.status_code == 303
     (entry,) = store.read_inbox(copy_repo(), "scan")[0]
     assert entry.text == "Use the second source."
+
+
+# ---- start and end from the page ----
+
+
+def start_form(board: TestClient, **fields: str) -> dict[str, str]:
+    token = board.app.state.token  # type: ignore[attr-defined]
+    return {"token": token, "command": "touch started-here", "files": "", "again": "yes", **fields}
+
+
+@pytest.fixture
+def startable(far: Far, tmp_path: Path) -> TestClient:
+    declare_start(far, "touch started-here")
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    return let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=True))
+
+
+def test_start_with_the_tick_is_sent_to_the_machine_and_the_tick_is_remembered(startable: TestClient) -> None:
+    page = startable.post(f"/loop/{COPY}/scan/start", data=start_form(startable, confirm="yes")).text
+
+    (request,) = requests_of("far").glob("*.json")
+    asked = json.loads(request.read_text(encoding="utf-8"))
+    assert (asked["do"], asked["key"], asked["loop"], asked["command"]) == (
+        "start",
+        "some-repo",
+        "scan",
+        "touch started-here",
+    )
+    assert "Start sent to far" in page and "Start is on its way to far" in page
+    assert "I have read the command" not in startable.get(f"/loop/{COPY}/scan").text
+
+
+def test_start_without_the_tick_sends_nothing(startable: TestClient) -> None:
+    page = startable.post(f"/loop/{COPY}/scan/start", data=start_form(startable)).text
+
+    assert "first start of this command" in page and not list(requests_of("far").glob("*.json"))
+
+
+def test_a_second_start_while_one_is_on_its_way_sends_nothing_more(startable: TestClient) -> None:
+    startable.post(f"/loop/{COPY}/scan/start", data=start_form(startable, confirm="yes"))
+
+    page = startable.post(f"/loop/{COPY}/scan/start", data=start_form(startable)).text
+
+    assert "already on its way" in page and len(list(requests_of("far").glob("*.json"))) == 1
+
+
+def test_the_page_says_where_the_command_runs_and_what_the_machine_last_said(
+    startable: TestClient, far: Far
+) -> None:
+    before = startable.get(f"/loop/{COPY}/scan").text
+    startable.post(f"/loop/{COPY}/scan/start", data=start_form(startable, confirm="yes"))
+    declare_start(far, "touch changed-there")  # after the person read the command and pressed Start
+
+    turn("far", far.ask)
+    page = startable.get(f"/loop/{COPY}/scan").text
+
+    assert "It runs on far" in before and "It runs here" not in before
+    assert "far did not start it" in page and "changed" in page
+    assert not (far_repo(far) / "started-here").exists() and not (far_repo(far) / "changed-there").exists()
+
+
+def test_end_is_sent_only_for_a_process_the_machine_reports_alive(startable: TestClient) -> None:
+    token = startable.app.state.token  # type: ignore[attr-defined]
+
+    nothing = startable.post(f"/loop/{COPY}/scan/kill", data={"token": token}).text
+    process = {"pid": 4242, "command": "run", "started": now().isoformat(), "alive": True, "confirmed": True}
+    rewrite_heard({"loops": {"some-repo/scan": {"path": "/srv/some-repo", "process": process}}})
+    sent = startable.post(f"/loop/{COPY}/scan/kill", data={"token": token}).text
+
+    assert "nothing" in nothing.lower() and "End sent to far" in sent
+    (request,) = requests_of("far").glob("*.json")
+    assert json.loads(request.read_text(encoding="utf-8"))["do"] == "end"

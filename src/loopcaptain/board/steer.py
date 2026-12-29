@@ -27,7 +27,8 @@ from datetime import datetime
 from pathlib import Path
 
 from loopcaptain.board.command import named_files, read_command
-from loopcaptain.board.copies import heard_of
+from loopcaptain.board.copies import heard_of, requests_of
+from loopcaptain.board.copies import waiting_there as waiting_for
 from loopcaptain.board.discover import (
     Config,
     LoopView,
@@ -211,6 +212,27 @@ def elsewhere(repo: Repo) -> str:
     """Why nothing is started or ended here for a copy: what `path` holds is another machine's
     loop, and its command belongs to that machine."""
     return f"this loop runs on {repo.machine}; nothing of it is started or ended on this machine"
+
+
+def ask_there(repo: Repo, loop_id: str, do: str, command: str = "") -> None:
+    """Ask the machine a loop runs on to start it or to end it: a small file the sync carries on
+    its next turn. Nothing runs here. The far end starts only the command its own `loop.json`
+    still declares, so `command` is the text the person read and ticked."""
+    asked = now()
+    wanted = {
+        "do": do,
+        "key": repo.path.name,
+        "loop": loop_id,
+        "command": command,
+        "asked": asked.isoformat(),
+    }
+    name = f"{asked:%Y%m%dT%H%M%S}-{secrets.token_hex(4)}.json"
+    write_private(requests_of(repo.machine) / name, json.dumps(wanted) + "\n")
+
+
+def waiting_there(repo: Repo, loop_id: str) -> str:
+    """What was asked of a loop's machine and not carried yet: "start", "end" or ""."""
+    return waiting_for(repo.machine, repo.path.name, loop_id) if repo.machine else ""
 
 
 def process_there(repo: Repo, loop_id: str) -> Process | None:

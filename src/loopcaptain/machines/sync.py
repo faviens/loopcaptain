@@ -18,10 +18,11 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from loopcaptain.board.copies import HEARD_FILE, Heard, folder_of, heard_of, repos_of
+from loopcaptain.board.copies import HEARD_FILE, Heard, folder_of, heard_of, repos_of, requests_of
 from loopcaptain.board.discover import safe_key
 from loopcaptain.board.steer import private_folder, write_private
 from loopcaptain.machines.far_end import VERSION
@@ -46,6 +47,8 @@ SSH_FAILED = 255
 NOT_FOUND = 127
 SAID_CHARS = 300
 PRIVATE_MODE = 0o600
+#: How long a Start or an End waits for a machine that is away before it is dropped.
+REQUEST_KEPT = timedelta(seconds=120)
 
 
 def keep(name: str, heard: Heard) -> Heard:
@@ -63,6 +66,7 @@ def turn(name: str, ask: Ask) -> Heard:
     """Ask one machine once and bring its copy up to date. A machine that does not answer, or
     refuses, keeps its copy and its last answer, with the reason beside them."""
     before = heard_of(name)
+    said = carry(name, ask)
     try:
         reply = ask(name, {"version": VERSION, "do": "pull", "have": have_of(name)})
         if reply.get("ok") is not True:
@@ -71,7 +75,11 @@ def turn(name: str, ask: Ask) -> Heard:
         if not isinstance(repos, list):
             raise StoreError("the machine's reply cannot be read: it lists no repositories")
     except StoreError as error:
-        return keep(name, Heard(before.heard, str(error), before.left_out, before.loops_known))
+        told = {
+            where: {**known, **({"last": said[where]} if where in said else {})}
+            for where, known in before.loops_known.items()
+        }
+        return keep(name, Heard(before.heard, str(error), before.left_out, told))
     known: dict[str, Mapping[str, Any]] = {}
     left_out: list[str] = []
     failed = ""
@@ -94,6 +102,7 @@ def turn(name: str, ask: Ask) -> Heard:
             failed = failed or undelivered
             known[f"{key}/{loop_id}"] = {
                 "held": holds,
+                "last": said.get(f"{key}/{loop_id}") or before.loop(key, loop_id).get("last"),
                 "path": str(loop.get("path") or ""),
                 "branch": str(loop.get("branch") or "")[:SAID_CHARS],
                 "untrusted": loop.get("untrusted") if isinstance(loop.get("untrusted"), list) else None,
@@ -102,6 +111,42 @@ def turn(name: str, ask: Ask) -> Heard:
             }
     prune(repos_of(name), known)
     return keep(name, Heard(now(), failed, tuple(left_out), known))
+
+
+def carry(name: str, ask: Ask) -> dict[str, dict[str, Any]]:
+    """Send the machine every Start and End the person asked for on this board, oldest first, and
+    return what it said to each, by `<repository key>/<loop id>`.
+
+    A request the machine answered is gone, whatever it answered. While the machine is away the
+    requests wait, but not for long: a Start that ran hours after it was pressed would start
+    something nobody is looking at."""
+    results: dict[str, dict[str, Any]] = {}
+    for path in sorted(requests_of(name).glob("*.json")):
+        try:
+            wanted = json.loads(path.read_text(encoding="utf-8"))
+            do, key, loop_id = wanted["do"], wanted["key"], wanted["loop"]
+            asked = datetime.fromisoformat(wanted["asked"])
+            if do not in ("start", "end") or not isinstance(key, str) or not isinstance(loop_id, str):
+                raise ValueError("not a request")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            log.warning("dropped an unreadable request for %s: %s", name, error)
+            path.unlink(missing_ok=True)
+            continue
+        where, at = f"{key}/{loop_id}", now()
+        if at - asked > REQUEST_KEPT:
+            path.unlink(missing_ok=True)
+            late = f"{name} did not answer for two minutes; nothing was sent"
+            results[where] = {"do": do, "ok": False, "text": late, "at": at.isoformat()}
+            continue
+        request = {"version": VERSION, "do": do, "key": key, "loop": loop_id}
+        try:
+            reply = ask(name, {**request, "command": wanted.get("command", "")})
+        except StoreError:
+            break  # the machine is away: this turn's pull says why, and the requests wait
+        path.unlink(missing_ok=True)
+        text = str(reply.get("said") or reply.get("error") or "")[:SAID_CHARS]
+        results[where] = {"do": do, "ok": reply.get("ok") is True, "text": text, "at": at.isoformat()}
+    return results
 
 
 def lines_of(text: str) -> dict[str, dict[str, Any]]:

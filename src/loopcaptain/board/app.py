@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, cast
 from urllib.parse import quote
@@ -68,7 +68,7 @@ from loopcaptain.board.overview import (
     repeated_ids,
     toward,
 )
-from loopcaptain.board.steer import Runner, views_as_shown
+from loopcaptain.board.steer import Runner, ask_there, views_as_shown, waiting_there
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
 from loopcaptain.protocol import spec_text, store
@@ -494,6 +494,8 @@ def create_app(
             "same_id": same_id_elsewhere(repo.key, loop_id),
             "signed": inbox_marks(repo, state),
             "undelivered": undelivered(repo, state),
+            "on_its_way": waiting_there(repo, loop_id),
+            "last_there": last_there(repo, loop_id),
             "charts": charts_of(state),
             "stuck": no_progress_signs(state),
             "report": validate_loop(repo.path, loop_id),
@@ -742,6 +744,22 @@ def create_app(
                 error="Not started: a file the command names changed after this page was drawn. "
                 "Look at it and press again.",
             )
+        if repo.machine:
+            if waiting_there(repo, loop_id):
+                return back(
+                    repo_key,
+                    loop_id,
+                    tab=tab,
+                    error=f"Not sent: a request is already on its way to {repo.machine}.",
+                )
+            ask_there(repo, loop_id, "start", command)
+            steer.confirm(repo, loop_id, command, named)
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                note=f"Start sent to {repo.machine}: the command runs there at the next turn of the sync.",
+            )
         try:
             process = steer.start(repo, manifest)
         except StoreError as problem:
@@ -755,6 +773,18 @@ def create_app(
     ) -> Response:
         check_token(token, repo_key, loop_id)
         repo, _, _ = view_of(repo_key, loop_id)
+        if repo.machine:
+            process = steer.process(repo, loop_id)
+            if not (process and process.alive):
+                return back(repo_key, loop_id, tab=tab, error=f"Nothing {repo.machine} started is running.")
+            if not waiting_there(repo, loop_id):
+                ask_there(repo, loop_id, "end")
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                note=f"End sent to {repo.machine}: the process is told to end at the next turn of the sync.",
+            )
         try:
             ended = steer.kill(repo, loop_id)
         except StoreError as problem:
@@ -809,6 +839,19 @@ def files_of(repo: Repo, manifest: Manifest) -> frozenset[str]:
     folder = store.loop_dir(repo.path, manifest.id).relative_to(repo.path).as_posix()
     own = frozenset(f"{folder}/{name}" for name in (MANIFEST_FILE, EVENTS_FILE, INBOX_FILE))
     return named_paths(records) | frozenset(named_files(repo.path, command.argv)) | own
+
+
+def last_there(repo: Repo, loop_id: str) -> dict[str, object] | None:
+    """What a loop's machine said to the last Start or End this board sent it; None where it was
+    asked nothing, or the loop is local."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("last") if repo.machine else None
+    if not isinstance(told, dict):
+        return None
+    try:
+        at = datetime.fromisoformat(str(told.get("at")))
+    except ValueError:
+        at = None
+    return {"do": told.get("do"), "ok": told.get("ok") is True, "text": str(told.get("text") or ""), "at": at}
 
 
 def undelivered(repo: Repo, state: LoopState) -> frozenset[str]:

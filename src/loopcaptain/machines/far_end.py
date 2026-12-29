@@ -48,6 +48,10 @@ def answered(request: object) -> dict[str, Any]:
         return pull(request.get("have", {}))
     if asked == "deliver":
         return deliver(request.get("key"), request.get("loop"), request.get("entries"))
+    if asked == "start":
+        return start(request.get("key"), request.get("loop"), request.get("command"))
+    if asked == "end":
+        return end(request.get("key"), request.get("loop"))
     raise StoreError(f"this machine's loopcaptain does not know the request {asked!r}")
 
 
@@ -94,6 +98,25 @@ def deliver(key: object, loop_id: object, entries: object) -> dict[str, Any]:
         except StoreError as error:
             refused.append({"id": ident, "error": str(error)})
     return {"held": held, "refused": refused}
+
+
+def start(key: object, loop_id: object, command: object) -> dict[str, Any]:
+    """Start a watched loop here, through this machine's own runner: without a shell, with the
+    small environment, once. Only the command this machine's `loop.json` declares now is run, and
+    only if it is the text the person read on the other machine's board."""
+    repo = watched_loop(key, loop_id)
+    manifest = store.read_manifest(repo.path, str(loop_id))
+    if not isinstance(command, str) or command != manifest.commands.get("start", ""):
+        raise StoreError("the start command changed on the machine; read it again and press Start")
+    process = Runner().start(repo, manifest)
+    return {"pid": process.pid, "said": f"started: {process.command} (pid {process.pid})"}
+
+
+def end(key: object, loop_id: object) -> dict[str, Any]:
+    """End the process this machine started for a watched loop."""
+    repo = watched_loop(key, loop_id)
+    ended = Runner().kill(repo, str(loop_id))
+    return {"said": "the process was told to end" if ended else "the process had already ended"}
 
 
 def loop_reply(repo: Repo, loop_id: str, held: object, runner: Runner) -> dict[str, Any]:

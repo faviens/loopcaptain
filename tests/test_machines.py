@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from loopcaptain.board.copies import folder_of, heard_of
-from loopcaptain.board.discover import named_machines
+from loopcaptain.board.copies import folder_of, heard_of, requests_of
+from loopcaptain.board.discover import Repo, find_repos, load_config, named_machines
+from loopcaptain.board.steer import ask_there, waiting_there
 from loopcaptain.cli import main
 from loopcaptain.machines import sync
 from loopcaptain.machines.far_end import VERSION
 from loopcaptain.machines.names import edit_machines
 from loopcaptain.machines.sync import run_far, ssh_argv, turn
 from loopcaptain.protocol import store
+from loopcaptain.protocol.models import now
 from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.store import StoreError
 from tests.conftest import Far
@@ -271,6 +275,93 @@ def test_a_delivery_that_fails_is_named_and_tried_again(scan: Path, far: Far) ->
     assert "the line broke" in heard.error and heard.heard is not None
     assert sent not in heard.loop("some-repo", "scan")["held"]
     assert turn("far", far.ask).error == "" and [line["id"] for line in inbox_there(far, scan)] == [sent]
+
+
+# ---- start and end ----
+
+SLEEP = f"{sys.executable} -c 'import time; time.sleep(60)'"
+
+
+@pytest.fixture
+def sleeper(scan: Path, far: Far) -> Iterator[Repo]:
+    """The copy of a loop whose start command sleeps; what a test started there is ended after it."""
+    manifest = there(scan, "loop.json")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**data, "commands": {"start": SLEEP}}), encoding="utf-8")
+    turn("far", far.ask)
+    (repo,) = find_repos(load_config())
+    yield repo
+    far.ask("far", {"version": VERSION, "do": "end", "key": "some-repo", "loop": "scan"})
+
+
+def away(name: str, request: dict[str, Any]) -> dict[str, Any]:
+    raise StoreError("Connection refused")
+
+
+def test_a_start_asked_on_this_machine_runs_on_the_loops_machine(sleeper: Repo, far: Far) -> None:
+    ask_there(sleeper, "scan", "start", SLEEP)
+    assert waiting_there(sleeper, "scan") == "start"
+
+    heard = turn("far", far.ask)
+
+    told = heard.loop("some-repo", "scan")
+    assert told["process"]["alive"] is True and told["last"]["ok"] is True
+    assert told["last"]["do"] == "start" and "started" in told["last"]["text"]
+    assert waiting_there(sleeper, "scan") == ""
+
+
+def test_an_end_asked_on_this_machine_ends_the_process_there(sleeper: Repo, far: Far) -> None:
+    ask_there(sleeper, "scan", "start", SLEEP)
+    turn("far", far.ask)
+    ask_there(sleeper, "scan", "end")
+
+    told = turn("far", far.ask).loop("some-repo", "scan")
+
+    assert (told["last"]["do"], told["last"]["ok"]) == ("end", True)
+
+
+def test_a_refusal_of_the_machine_is_kept_for_the_page(sleeper: Repo, far: Far) -> None:
+    ask_there(sleeper, "scan", "start", "another command")
+
+    told = turn("far", far.ask).loop("some-repo", "scan")
+
+    assert told["last"]["ok"] is False and "changed" in told["last"]["text"] and told["process"] is None
+
+
+def test_a_start_waits_while_the_machine_is_away_and_what_was_last_said_is_kept(
+    sleeper: Repo, far: Far
+) -> None:
+    ask_there(sleeper, "scan", "start", "another command")
+    turn("far", far.ask)
+    ask_there(sleeper, "scan", "start", SLEEP)
+
+    told = turn("far", away).loop("some-repo", "scan")
+
+    assert waiting_there(sleeper, "scan") == "start" and "changed" in told["last"]["text"]
+
+
+def test_a_start_that_waited_two_minutes_is_dropped_and_said_so(sleeper: Repo, far: Far) -> None:
+    ask_there(sleeper, "scan", "start", SLEEP)
+    (request,) = requests_of("far").glob("*.json")
+    old = {
+        **json.loads(request.read_text(encoding="utf-8")),
+        "asked": (now() - timedelta(minutes=3)).isoformat(),
+    }
+    request.write_text(json.dumps(old), encoding="utf-8")
+
+    told = turn("far", far.ask).loop("some-repo", "scan")
+
+    assert told["last"]["ok"] is False and "nothing was sent" in told["last"]["text"]
+    assert told["process"] is None and waiting_there(sleeper, "scan") == ""
+
+
+def test_a_request_file_that_cannot_be_read_is_dropped(sleeper: Repo, far: Far) -> None:
+    (requests_of("far")).mkdir(parents=True, exist_ok=True)
+    (requests_of("far") / "broken.json").write_text("{not json", encoding="utf-8")
+
+    turn("far", far.ask)
+
+    assert not list(requests_of("far").glob("*.json"))
 
 
 # ---- over ssh ----
