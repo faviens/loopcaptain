@@ -1,0 +1,285 @@
+"""One turn of the sync: ask a machine where its loops stand and keep a copy the board can read.
+
+The copy is a folder like any watched repository, `<state>/machines/<name>/repos/<key>/.loops/`,
+so every page reads it as it reads a local loop. Beside it, `machine.json` holds what a folder
+cannot say: when the machine last answered, and per loop what only its machine knows.
+
+Everything a machine sends is untrusted: a name from it is checked before it becomes a path, and
+an entry that fails is left out and named.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from loopcaptain.board.discover import safe_key
+from loopcaptain.board.steer import private_folder, write_private
+from loopcaptain.machines.far_end import VERSION
+from loopcaptain.machines.names import folder_of, repos_of
+from loopcaptain.protocol.models import EVENTS_FILE, FOLDER, INBOX_FILE, MANIFEST_FILE, is_slug, now
+from loopcaptain.protocol.store import StoreError
+
+log = logging.getLogger("loopcaptain.sync")
+
+#: How one machine is asked: its name and a request in, its reply out; `StoreError` where it did
+#: not answer.
+Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+HEARD_FILE = "machine.json"
+#: `ssh` never asks for a password or a passphrase, and gives up on a host that does not answer.
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+#: What runs on the machine, the same for every machine and every request. `uv tool install`
+#: puts the command into `~/.local/bin`, which a shell that is not a login shell may not search.
+FAR_COMMAND = 'PATH="$HOME/.local/bin:$PATH" exec loopcaptain far-end'
+TIMEOUT_S = 60.0
+MAX_REPLY_BYTES = 64_000_000
+#: `ssh` itself failed: no route, no key, a host that refused.
+SSH_FAILED = 255
+NOT_FOUND = 127
+SAID_CHARS = 300
+PRIVATE_MODE = 0o600
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What is known of a machine: when it last answered, why it did not, and per loop
+    (`<repository key>/<loop id>`) what only the machine knows."""
+
+    heard: datetime | None = None
+    error: str = ""
+    left_out: tuple[str, ...] = ()
+    loops_known: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+    @property
+    def loops(self) -> int:
+        return len(self.loops_known)
+
+    def loop(self, key: str, loop_id: str) -> Mapping[str, Any]:
+        return self.loops_known.get(f"{key}/{loop_id}", {})
+
+
+def heard_of(name: str) -> Heard:
+    """What the last turns kept of a machine; an empty answer where there is none to read."""
+    try:
+        kept = json.loads((folder_of(name) / HEARD_FILE).read_text(encoding="utf-8"))
+        heard = kept.get("heard")
+        loops = kept.get("loops")
+        return Heard(
+            heard=datetime.fromisoformat(heard) if isinstance(heard, str) else None,
+            error=str(kept.get("error") or ""),
+            left_out=tuple(str(item) for item in kept.get("left_out") or ()),
+            loops_known={
+                str(key): value
+                for key, value in (loops if isinstance(loops, dict) else {}).items()
+                if isinstance(value, dict)
+            },
+        )
+    except FileNotFoundError:
+        return Heard()
+    except (OSError, ValueError, AttributeError, TypeError) as error:
+        log.warning("unreadable %s of %s: %s", HEARD_FILE, name, error)
+        return Heard()
+
+
+def keep(name: str, heard: Heard) -> Heard:
+    kept = {
+        "heard": heard.heard.isoformat() if heard.heard else None,
+        "error": heard.error,
+        "left_out": list(heard.left_out),
+        "loops": heard.loops_known,
+    }
+    write_private(folder_of(name) / HEARD_FILE, json.dumps(kept, ensure_ascii=False) + "\n")
+    return heard
+
+
+def turn(name: str, ask: Ask) -> Heard:
+    """Ask one machine once and bring its copy up to date. A machine that does not answer, or
+    refuses, keeps its copy and its last answer, with the reason beside them."""
+    before = heard_of(name)
+    try:
+        reply = ask(name, {"version": VERSION, "do": "pull", "have": held(name)})
+        if reply.get("ok") is not True:
+            raise StoreError(str(reply.get("error") or "the machine refused without a reason")[:SAID_CHARS])
+        repos = reply.get("repos")
+        if not isinstance(repos, list):
+            raise StoreError("the machine's reply cannot be read: it lists no repositories")
+    except StoreError as error:
+        return keep(name, Heard(before.heard, str(error), before.left_out, before.loops_known))
+    known: dict[str, Mapping[str, Any]] = {}
+    left_out: list[str] = []
+    for repo in repos:
+        key = repo.get("key") if isinstance(repo, dict) else None
+        loops = repo.get("loops") if isinstance(repo, dict) else None
+        if not isinstance(key, str) or not is_key(key) or not isinstance(loops, list):
+            left_out.append(f"a repository named {str(key)[:SAID_CHARS]!r}")
+            continue
+        for loop in loops:
+            loop_id = loop.get("id") if isinstance(loop, dict) else None
+            if not isinstance(loop_id, str) or not is_slug(loop_id):
+                left_out.append(f"{key}: a loop named {str(loop_id)[:SAID_CHARS]!r}")
+                continue
+            problem = str(loop.get("error") or "") or copied(repos_of(name) / key / FOLDER / loop_id, loop)
+            if problem and "error" not in loop:
+                left_out.append(f"{key}/{loop_id}: {problem}")
+                continue
+            known[f"{key}/{loop_id}"] = {
+                "path": str(loop.get("path") or ""),
+                "untrusted": loop.get("untrusted") if isinstance(loop.get("untrusted"), list) else None,
+                "process": loop.get("process") if isinstance(loop.get("process"), dict) else None,
+                "error": problem,
+            }
+    prune(repos_of(name), known)
+    return keep(name, Heard(now(), "", tuple(left_out), known))
+
+
+def is_key(key: str) -> bool:
+    """Whether a repository key from a machine can name a folder of its own inside the copy."""
+    return key == safe_key(key) and key.strip(".") != ""
+
+
+def held(name: str) -> dict[str, dict[str, dict[str, Any]]]:
+    """The size and SHA-256 of each copied log, by repository key and loop id: what `pull` skips."""
+    have: dict[str, dict[str, dict[str, Any]]] = {}
+    for log_file in sorted(repos_of(name).glob(f"*/{FOLDER}/*/{EVENTS_FILE}")):
+        try:
+            data = log_file.read_bytes()
+        except OSError:
+            continue
+        loop, key = log_file.parent.name, log_file.parent.parent.parent.name
+        have.setdefault(key, {})[loop] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    return have
+
+
+def copied(folder: Path, loop: Mapping[str, Any]) -> str:
+    """Write one loop's files into its copy; "" when done, else why nothing of it was written."""
+    manifest, events, inbox = loop.get("manifest"), loop.get("events"), loop.get("inbox")
+    start = events.get("from") if isinstance(events, dict) else None
+    gained = events.get("text") if isinstance(events, dict) else None
+    if not (isinstance(manifest, str) and isinstance(inbox, str) and isinstance(gained, str)):
+        return "its files are not text"
+    if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+        return "its log names no place to go on from"
+    log_file = folder / EVENTS_FILE
+    try:
+        size = log_file.stat().st_size
+    except OSError:
+        size = 0
+    if start not in (0, size):
+        return "its log goes on from a place the copy does not have"
+    private_folder(folder)
+    if not same_text(folder / MANIFEST_FILE, manifest):
+        write_private(folder / MANIFEST_FILE, manifest)
+    if start == 0:
+        if not same_text(log_file, gained):
+            write_private(log_file, gained)
+    elif gained:
+        append_text(log_file, gained)
+    merge_lines(folder / INBOX_FILE, inbox)
+    return ""
+
+
+def same_text(path: Path, text: str) -> bool:
+    """Whether a file already holds this text: a file that did not change is not written, so the
+    page that watches its time does not reload."""
+    try:
+        return path.read_bytes() == text.encode("utf-8")
+    except OSError:
+        return False
+
+
+def append_text(path: Path, text: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, PRIVATE_MODE)
+    try:
+        os.write(descriptor, text.encode("utf-8"))
+    finally:
+        os.close(descriptor)
+
+
+def line_id(line: str) -> str:
+    """What makes two inbox lines the same line: their `id`; the whole line where it has none."""
+    try:
+        entry = json.loads(line)
+    except (ValueError, RecursionError):
+        return line
+    found = entry.get("id") if isinstance(entry, dict) else None
+    return found if isinstance(found, str) and found else line
+
+
+def merge_lines(path: Path, theirs: str) -> None:
+    """Append to the copy's inbox every line of the machine's inbox it lacks. An inbox only grows,
+    so nothing is ever taken out, and the board may append to the same file at any moment."""
+    try:
+        ours = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        ours = ""
+    have = {line_id(line) for line in ours.split("\n") if line.strip()}
+    fresh = [line for line in theirs.split("\n") if line.strip() and line_id(line) not in have]
+    if fresh:
+        append_text(path, "".join(f"{line}\n" for line in fresh))
+
+
+def prune(root: Path, known: Mapping[str, object]) -> None:
+    """Take out of the copy every loop and repository the machine no longer lists."""
+    for folder in sorted(root.glob(f"*/{FOLDER}/*")):
+        if f"{folder.parent.parent.name}/{folder.name}" not in known:
+            shutil.rmtree(folder, ignore_errors=True)
+    for repo in sorted(root.glob("*")):
+        if not any((repo / FOLDER).glob("*")):
+            shutil.rmtree(repo, ignore_errors=True)
+
+
+def ssh_argv(name: str) -> list[str]:
+    """The command line for one machine. Of the machine it holds the name, which is a plain host
+    name (`names.is_plain`); of a loop or a request it holds nothing."""
+    return ["ssh", *SSH_OPTIONS, "--", name, FAR_COMMAND]
+
+
+def over_ssh(name: str, request: dict[str, Any]) -> dict[str, Any]:
+    return run_far(ssh_argv(name), request)
+
+
+def run_far(
+    argv: list[str],
+    request: dict[str, Any],
+    *,
+    timeout: float = TIMEOUT_S,
+    limit: int = MAX_REPLY_BYTES,
+) -> dict[str, Any]:
+    """Run the program that reaches a machine's far end: the request is its input, the reply its
+    output. The output goes to a file, so a reply that never ends fills no memory."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            done = subprocess.run(
+                argv, input=json.dumps(request).encode("utf-8"), stdout=out, stderr=err, timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            raise StoreError(f"did not answer within {timeout:g} seconds") from None
+        except OSError as error:
+            raise StoreError(f"cannot run {argv[0]}: {error.strerror or error}") from error
+        err.seek(0)
+        said = " ".join(err.read(SAID_CHARS).decode("utf-8", errors="replace").split())
+        if done.returncode == NOT_FOUND:
+            raise StoreError("loopcaptain is not installed there (`uv tool install loopcaptain`)")
+        if done.returncode == SSH_FAILED:
+            raise StoreError(said or "ssh could not reach it")
+        if out.tell() > limit:
+            raise StoreError(f"sent more than {limit // 1_000_000} MB; nothing of it was read")
+        out.seek(0)
+        try:
+            reply = json.loads(out.read().decode("utf-8", errors="replace"))
+        except (ValueError, RecursionError):
+            reply = None
+    if not isinstance(reply, dict):
+        raise StoreError(f"no reply that can be read{f' ({said})' if said else ''}")
+    return reply

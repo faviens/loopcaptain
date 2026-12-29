@@ -71,7 +71,10 @@ See proposal.md, Why. What shapes the approach:
 2. **One command on the other machine, `loopcaptain far-end`.** It reads
    one JSON request on standard input and writes one JSON reply. The
    command line the sync runs is constant:
-   `ssh -o BatchMode=yes -o ConnectTimeout=10 -- <name> loopcaptain far-end`.
+   `ssh -o BatchMode=yes -o ConnectTimeout=10 -- <name> <far command>`,
+   where the far command is one fixed text that puts `~/.local/bin`, the
+   place `uv tool install` writes to, on the path and runs
+   `loopcaptain far-end`.
    Whatever a loop or a browser wrote travels as JSON on standard input
    and never as an argument. Requests: `pull`, `deliver`, `start`, `end`,
    each with `version: 1`. A reply is `{"ok": true, ...}` or
@@ -81,7 +84,8 @@ See proposal.md, Why. What shapes the approach:
    keep alive.
 3. **The machine decides what it hands out.** `far-end` serves the
    repositories of that machine's own config, as its own board would
-   (`find_repos`, `loops_of`), and refuses any other path. The first
+   (`find_repos`, `loops_of`). A request names a loop by the repository
+   key and loop id that machine handed out, never by a path, so the first
    machine names no folder of another machine.
 4. **`pull` sends the log's tail.** The request carries, per loop, the
    size and SHA-256 of the copy's `events.jsonl`. Where the machine's

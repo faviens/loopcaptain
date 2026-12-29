@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import socket
 import sys
 import time
@@ -37,6 +38,9 @@ from loopcaptain.board.discover import (
 )
 from loopcaptain.board.filters import ago, tokens
 from loopcaptain.board.overview import GROUPS, group_of, toward
+from loopcaptain.machines import sync
+from loopcaptain.machines.names import edit_machines, folder_of, named_machines
+from loopcaptain.machines.sync import Heard
 from loopcaptain.protocol import spec_text, store
 from loopcaptain.protocol.doctor import examine
 from loopcaptain.protocol.models import EVENT_NAMES, FOLDER, AnyEvent, InboxEntry, Manifest, now
@@ -462,6 +466,27 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("spec", help="print LOOPS.md, the protocol to paste into a loop")
     commands.add_parser("mcp", help="run the MCP server on stdio")
 
+    machines = commands.add_parser(
+        "machines",
+        help="the other machines whose loops this board shows; without a word more, the list of them",
+    )
+    actions = machines.add_subparsers(dest="action")
+    added = actions.add_parser("add", help="name a machine as `ssh` reaches it: a host, or user@host")
+    added.add_argument("name", help="the name `ssh <name>` reaches the machine under")
+    removed = actions.add_parser("remove", help="take a machine off the board")
+    removed.add_argument("name", help="the machine's name as it was added")
+    removed.add_argument("--forget", action="store_true", help="delete the copy of its loops too")
+    synced = actions.add_parser(
+        "sync", help="ask every named machine where its loops stand, again and again, until Ctrl-C"
+    )
+    synced.add_argument("--once", action="store_true", help="ask each machine once and end")
+    synced.add_argument(
+        "--every",
+        type=seconds_above_zero,
+        default=5.0,
+        metavar="SECONDS",
+        help="how long to wait between two turns, default 5",
+    )
     commands.add_parser(
         "far-end",
         help="answer one request of another machine's `machines sync`: JSON on standard input, JSON out",
@@ -784,6 +809,55 @@ def run_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+NO_MACHINE = "no machine is named; `loopcaptain machines add <name>` names one as `ssh <name>` reaches it"
+
+
+def heard_line(name: str, heard: Heard) -> str:
+    """One machine in a line: how many loops it holds and when it last answered, or why it did not."""
+    last = f"heard {heard.heard:%Y-%m-%d %H:%M:%S} UTC" if heard.heard else "never heard from"
+    if heard.error:
+        return f"{name}: not heard from: {heard.error}" + (f" ({last})" if heard.heard else "")
+    if heard.heard is None:
+        return f"{name}: never heard from; `loopcaptain machines sync` asks it"
+    count = f"{heard.loops} loop{'' if heard.loops == 1 else 's'}"
+    left = f", {len(heard.left_out)} left out" if heard.left_out else ""
+    return f"{name}: {count}, {last}{left}"
+
+
+def run_machines(args: argparse.Namespace) -> int:
+    if args.action == "add":
+        say(edit_machines(add=args.name))
+        return 0
+    if args.action == "remove":
+        say(edit_machines(remove=args.name))
+        if args.forget and folder_of(args.name).is_dir():
+            shutil.rmtree(folder_of(args.name))
+            say([f"deleted the copy of {args.name}'s loops"])
+        return 0
+    if args.action is None:
+        names = named_machines()
+        say([heard_line(name, sync.heard_of(name)) for name in names] or [NO_MACHINE])
+        return 0
+    if not named_machines():
+        sys.stderr.write(f"loopcaptain: {NO_MACHINE}\n")
+        return 1
+    said: dict[str, tuple[str, int, int]] = {}
+    try:
+        while True:
+            for name in named_machines():  # read anew: a machine added meanwhile is asked from the next turn
+                heard = sync.turn(name, lambda machine, request: sync.over_ssh(machine, request))
+                stands = (heard.error, heard.loops, len(heard.left_out))
+                if said.get(name) != stands:  # a line when something changed, not one per turn
+                    said[name] = stands
+                    say([heard_line(name, heard)])
+                    sys.stdout.flush()
+            if args.once:
+                return 0
+            time.sleep(args.every)
+    except KeyboardInterrupt:
+        return 0
+
+
 def run_far_end(args: argparse.Namespace) -> int:
     """One request from standard input, one reply to standard output; 1 where it was refused."""
     from loopcaptain.machines.far_end import answer
@@ -851,6 +925,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "mcp": run_mcp,
     "telegram": run_telegram,
     "far-end": run_far_end,
+    "machines": run_machines,
     "notify": run_notify,
 }
 

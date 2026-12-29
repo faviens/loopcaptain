@@ -10,12 +10,12 @@
 
 ## 2. Machines are named and copied
 
-- [ ] 2.1 Read `machines:` from the person's own config only, refuse a name that is not plain; verify with tests for a name starting with `-` and for a config beside the working folder
-- [ ] 2.2 Add `loopcaptain machines`, `machines add` and `machines remove [--forget]`; verify the config keeps its comments
-- [ ] 2.3 Add `machines/sync.py`: one turn asks a machine through a transport, checks every name of the reply and writes the copy and `machine.json`; verify with a transport that calls the far end in-process, and with replies that name `..`, an absolute path and an invalid loop id
-- [ ] 2.4 Add the `ssh` transport with the constant command line, a timeout and a size limit; verify the argument list in a test and the timeout with a stand-in program
-- [ ] 2.5 Add `loopcaptain machines sync [--once] [--every SECONDS]`; verify that one failing machine does not stop the others
-- [ ] 2.6 Run `make docs-pages`, `make check` and `make specs`; all exit 0
+- [x] 2.1 Read `machines:` from the person's own config only, refuse a name that is not plain; verify with tests for a name starting with `-` and for a config beside the working folder
+- [x] 2.2 Add `loopcaptain machines`, `machines add` and `machines remove [--forget]`; verify the config keeps its comments
+- [x] 2.3 Add `machines/sync.py`: one turn asks a machine through a transport, checks every name of the reply and writes the copy and `machine.json`; verify with a transport that calls the far end in-process, and with replies that name `..`, an absolute path and an invalid loop id
+- [x] 2.4 Add the `ssh` transport with the constant command line, a timeout and a size limit; verify the argument list in a test and the timeout with a stand-in program
+- [x] 2.5 Add `loopcaptain machines sync [--once] [--every SECONDS]`; verify that one failing machine does not stop the others
+- [x] 2.6 Run `make docs-pages`, `make check` and `make specs`; all exit 0
 
 ## 3. The board shows the copies
 

@@ -553,10 +553,16 @@ def edit_config(path: Path, *, add: tuple[str, str] | None = None, remove: str |
                 text = edited if edited is not None and lists_of(edited) == data else ""
         if not changes:
             return [f"{remove} is not in {target}"]
+    # Written anew, without its comments, only where the lists were not one item per line.
+    write_config(target, text or yaml.safe_dump({**loaded, **data}, sort_keys=False))
+    return [f"{target}: {change}" for change in changes]
+
+
+def write_config(target: Path, text: str) -> None:
+    """Put a config's new text in its place: beside it first and moved in, so a write that stops
+    half-way leaves the config a person wrote whole."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Written anew, without its comments, only where the lists were not one item per line. Beside
-        # its place and moved in: a write that stops half-way leaves the config a person wrote whole.
         draft = target.with_name(f"{target.name}.tmp")
         # A config that is the user's alone stays so: it may hold the `notify` address. The draft
         # is never wider than the file it replaces; a new file gets what the user's mask gives.
@@ -566,11 +572,10 @@ def edit_config(path: Path, *, add: tuple[str, str] | None = None, remove: str |
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             if mode is not None:
                 os.fchmod(descriptor, mode)
-            handle.write(text or yaml.safe_dump({**loaded, **data}, sort_keys=False))
+            handle.write(text)
         os.replace(draft, target)
     except OSError as error:
         raise StoreError(f"{target}: cannot be written ({reason(error)})") from error
-    return [f"{target}: {change}" for change in changes]
 
 
 def lists_of(text: str) -> dict[str, list[object]] | None:
