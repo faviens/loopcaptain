@@ -69,6 +69,8 @@ def test_every_route_refuses_a_browser_that_was_not_let_in(stranger: TestClient,
         "/loop/some-repo/scan/file",
         "/loop/some-repo/scan/reply",
         "/loop/some-repo/scan/stop",
+        "/loop/some-repo/scan/pause",
+        "/loop/some-repo/scan/resume",
         "/loop/some-repo/scan/start",
         "/loop/some-repo/scan/kill",
     }

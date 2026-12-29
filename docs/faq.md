@@ -24,8 +24,8 @@ the MCP server. [Connect or build a loop](connect.md) has the steps.
 
 ## How do I stop or steer a running agent loop?
 
-Press Stop on the loop's page, answer its question with a button, or type
-a note for the next round. The board appends a signed line to the loop's
+Press Stop or Pause on the loop's page, answer its question with a
+button, or type a note for the next round. The board appends a signed line to the loop's
 `inbox.jsonl`; the loop reads it at the start of a round and acts on it.
 The signature lets the loop tell your line from one an agent wrote into
 the file. See [The board](board.md).
@@ -58,14 +58,18 @@ machine: `uv tool install loopcaptain`.
 
 ## Does anything leave my machine?
 
-Not unless you let another device in. The board listens on `127.0.0.1`
-only, loads nothing from another origin and sends nothing anywhere by
-itself. It reads files in the repositories you tell it to watch and
-writes only the inbox lines you send. Started with `--host-name`, it
-also answers a device of yours that reaches that name through a proxy
-on the machine and has opened the entry address: that device gets the
-pages, and with them what they show of your loops. The
-[threat model](security.md) says what it reads, runs and writes.
+Not unless you say so. The board listens on `127.0.0.1` only, loads
+nothing from another origin and sends nothing anywhere by itself. It
+reads files in the repositories you tell it to watch and writes only the
+inbox lines you send. Two settings of yours make it send. With an address
+under `notify:` in its config it posts a short message there when a loop
+asks or stops short, and nothing else
+([Setup, section 7](setup.md#7-be-told-when-a-loop-needs-you)). Started
+with `--host-name`, it also answers a device of yours that reaches that
+name through a proxy on the machine and has opened the entry address:
+that device gets the pages, and with them what they show of your loops.
+The [threat model](security.md) says what it reads, runs, writes and
+sends.
 
 ## How is this different from tracing and observability tools?
 

@@ -79,8 +79,14 @@ def test_a_loop_can_close_its_own_question(repo: Path, helper: types.ModuleType)
 
     line(repo, "question_closed", question="other", reason="superseded")
     assert state_at(repo, T0).question is not None
-    line(repo, "question_closed", question="seats", reason="answered", answer="Per seat, from the thread.")
-    assert state_at(repo, T0).question is None
+    closed = iso(T0 + timedelta(minutes=3))
+    line(repo, "question_closed", question="seats", reason="answered", answer="Per seat.", ts=closed)
+    after = state_at(repo, T0 + timedelta(minutes=5))
+    assert after.question is None
+    # Which asking was ended, when and why stays readable; one that names no open question ends none.
+    (ended,) = after.closed_questions
+    assert (ended.id, ended.asked, ended.reason) == ("seats", T0, "answered")
+    assert ended.closed == T0 + timedelta(minutes=3)
 
 
 def test_two_open_questions_are_both_kept_and_a_reply_answers_the_one_it_names(

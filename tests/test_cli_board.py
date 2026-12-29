@@ -67,7 +67,9 @@ def test_serve_prints_the_address_a_named_host_is_entered_by(
     served: list[dict[str, Any]],
 ) -> None:
     """A named host has a key of its own: the phone enters under its name, the laptop under the first line."""
-    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(tmp_path / "none.yaml"))
+    config = tmp_path / "config.yaml"
+    config.write_text("repos: []\n", encoding="utf-8")  # a config that is there and sets no `notify:`
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
     port = free_port()
 
     assert cli_main(["serve", "--port", str(port), "--host-name", "Box.tail1234.ts.net"]) == 0
@@ -560,6 +562,110 @@ def test_status_says_in_a_terminal_where_every_watched_loop_stands(
     assert "some-repo/scan" in everything and "done        some-repo/over" in everything
 
 
+def test_status_prints_each_loop_as_a_json_line_for_a_script(
+    scan: Path,
+    helper: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The lines for a person could not be read by a script: a status bar or an agent had to parse columns."""
+    helper.register("asks", {"title": "Asks"}, scan)
+    helper.emit("asks", "round_started", {"round": 1}, scan)
+    helper.emit("asks", "question", {"id": "seats", "text": "Per seat or per team?"}, scan)
+    config = tmp_path / "config.yaml"
+    config.write_text(f"repos:\n  - {scan}\nhidden:\n  - {scan}/.loops/scan\n")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+
+    assert cli_main(["status", "--json"]) == 0
+    shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert cli_main(["status", "--json", "--all"]) == 0
+    everything = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    assert [row["loop"] for row in shown] == ["asks"]
+    row = shown[0]
+    assert row["status"] == "running" and row["repo"] == "some-repo" and row["round"] == 1
+    assert row["title"] == "Asks" and row["question"] == "Per seat or per team?"
+    assert row["path"] == str(scan / ".loops" / "asks") and row["last_event"].endswith("Z")
+    assert {row["loop"]: row["hidden"] for row in everything} == {"asks": False, "scan": True}
+    page = (Path(__file__).resolve().parents[1] / "docs" / "shell-loop.md").read_text(encoding="utf-8")
+    table = page[page.index("## What `status --json` prints") :].split("\n## ", 1)[0]
+    assert [name for name in row if f"| `{name}` |" not in table] == []  # a script reads the keys there
+
+
+def test_status_watch_prints_again_until_it_is_interrupted(
+    scan: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One print went stale at once: watching a loop in a terminal meant running the command again."""
+    config = tmp_path / "config.yaml"
+    config.write_text(f"repos:\n  - {scan}\n")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+    waits: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("loopcaptain.cli.time.sleep", wait)
+
+    assert cli_main(["status", "--watch", "2"]) == 0
+
+    assert waits == [2.0, 2.0]
+    assert capsys.readouterr().out.count("some-repo/scan") == 2
+
+
+@pytest.mark.parametrize("seconds", ["-1", "0", "nan", "inf", "soon", "1e300", "86401"])
+def test_status_watch_takes_only_a_number_of_seconds_above_zero_and_within_a_day(
+    seconds: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--watch -1` and `--watch 1e300` ended in a traceback out of the wait, and `--watch 0` printed
+    without a pause."""
+    waits: list[float] = []
+
+    def interrupted(wait: float) -> None:
+        waits.append(wait)
+        raise KeyboardInterrupt  # a wait that was not refused ends here, not in a print without end
+
+    monkeypatch.setattr("loopcaptain.cli.time.sleep", interrupted)
+
+    with pytest.raises(SystemExit) as refused:
+        cli_main(["status", "--watch", seconds])
+
+    printed = capsys.readouterr()
+    assert refused.value.code == 2 and waits == [] and printed.out == ""
+    assert f"--watch: {seconds!r} is not a number of seconds above 0 and at most 86400" in printed.err
+
+
+def test_status_watch_takes_a_wait_of_a_whole_day(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    waits: list[float] = []
+
+    def interrupted(seconds: float) -> None:
+        waits.append(seconds)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("loopcaptain.cli.time.sleep", interrupted)
+
+    assert cli_main(["status", "--watch", "86400"]) == 0 and waits == [86400.0]
+
+
+def test_the_help_of_status_json_says_which_loops_it_leaves_out(capsys: pytest.CaptureFixture[str]) -> None:
+    """A script that read `status --json` got no line for a hidden or finished loop, and no word why."""
+    with pytest.raises(SystemExit):
+        cli_main(["status", "--help"])
+    told = " ".join(capsys.readouterr().out.split())
+    root = Path(__file__).resolve().parents[1]
+    page = " ".join((root / "docs" / "shell-loop.md").read_text(encoding="utf-8").split())
+    reference = (root / "docs" / "reference" / "cli.md").read_text(encoding="utf-8")
+
+    assert "hidden and finished loops are left out unless --all is given" in told
+    assert "Without `--all`, hidden and finished loops are left out" in page
+    assert "hidden and finished loops are left out unless --all is given" in reference
+
+
 def test_inbox_prints_what_a_shell_loop_may_act_on_and_marks_it_read(
     scan: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -597,3 +703,41 @@ def test_inbox_as_json_shows_every_entry_with_what_was_checked(
         ("stop", False, False),
     ]
     assert cli_main(["inbox", "ghost", "--repo", str(scan)]) == 1
+
+
+def test_helper_prints_the_helper_and_writes_it_where_asked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    current = (Path(__file__).parent.parent / "standard" / "loops.py").read_text(encoding="utf-8")
+
+    assert cli_main(["helper"]) == 0
+    assert capsys.readouterr().out == current
+
+    assert cli_main(["helper", "--write", str(tmp_path / "tools" / "loops.py")]) == 0
+    assert (tmp_path / "tools" / "loops.py").read_text(encoding="utf-8") == current
+    assert cli_main(["helper", "--write", str(tmp_path)]) == 0
+    assert (tmp_path / "loops.py").read_text(encoding="utf-8") == current
+
+
+def test_status_as_json_says_what_each_loop_works_toward(
+    scan: Path,
+    helper: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A script that lists the loops had their status and no word on what each one is doing."""
+    helper.register("priced", {"title": "Priced", "brief": {"goal": "Find the prices.\nBackground."}}, scan)
+    helper.emit("priced", "round_started", {"round": 1}, scan)
+    helper.emit(
+        "priced", "round_finished", {"round": 1, "verdict": "continue", "next": "Ask two vendors."}, scan
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(f"repos:\n  - {scan}\n")
+    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
+
+    assert cli_main(["status", "--json"]) == 0
+    rows = {row["loop"]: row for row in map(json.loads, capsys.readouterr().out.splitlines())}
+
+    assert rows["priced"]["goal"] == "Find the prices." and rows["priced"]["next"] == "Ask two vendors."
+    assert rows["scan"]["goal"] is None and rows["scan"]["next"] is None

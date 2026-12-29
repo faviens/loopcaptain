@@ -15,7 +15,8 @@ folders. No build step, no JavaScript framework, no database.
 | `trend.py` | The small SVG line per measure and the bars against the caps |
 | `discover.py` | Which repositories are watched (`loopcaptain.local.yaml`) and loading a loop into a `LoopView` |
 | `graph.py` | The picture of one round: each step gets a column and a row; the template draws the SVG |
-| `steer.py` | `Runner`: starts the one command a loop declares, remembers its pid, tails its log, ends it |
+| `steer.py` | `Runner`: starts the one command a loop declares, remembers its pid, tails its log, ends it; `views_as_shown`, every loop as the pages and the notifier read it. Stop, Pause and Resume are not here: each is one signed inbox line, written by its route in `app.py` |
+| `notify.py` | The `notify:` address: the one thing that sends off the machine. Reads the setting, decides what is news, posts it from a thread `serve` starts, remembers what was sent |
 | `templates/` | `overview.html` (all loops), `loop.html` (one loop: the tabs Overview, Rounds, Open findings, Items, What you sent, chosen by `?tab=`), `unreadable.html` (a loop whose `loop.json` cannot be read), `locked.html` (a browser that has not opened the printed address), `error.html` (a refusal or a fault, with the reason and a way back), `file.html` (a file of the loop), `connect.html` (the standard), `base.html` |
 | `static/` | `style.css` (the design tokens and every component), `mark.svg` (the logo, its one source), `board.js` (reload on change, a message shown once, copy button), `fonts/` (Inter and Inter Tight, vendored, SIL OFL) |
 
@@ -40,5 +41,9 @@ Rules here:
    every route.
 5. A file is shown only through `inside()`, which refuses any path that
    leaves the repository. Markdown renders with raw HTML off.
-6. After a visible change, look at it: `make demo`, `make serve`, and
+6. The address under `notify:` is a secret: never log it, print it, put it
+   on a page or into an exception's text; `masked` shows the host alone.
+   A new kind of message gets a key in the memory of what was sent, so it
+   is sent once.
+7. After a visible change, look at it: `make demo`, `make serve`, and
    retake the README screenshots if the page changed.

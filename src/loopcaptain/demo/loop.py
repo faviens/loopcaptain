@@ -36,7 +36,10 @@ AUDIENCES = (
     {"id": "builders", "label": "The engineers who build loops"},
 )
 ANSWER_WAIT_S = 90
-#: Where a reply that came during the last round waits for the next start.
+#: How often a paused loop says it is alive: silent for 45 minutes, it would read as gone.
+ALIVE_EVERY_S = 600
+#: Where a reply waits that came too late for its round: after the answer to the question, for the
+#: round that follows, or during the last round, for the next start.
 KEPT_STEERING = "work/steering.md"
 
 MANIFEST = {
@@ -58,6 +61,7 @@ MANIFEST = {
     ],
     "round_cap": 6,
     "cost_cap_usd": 5,
+    "token_cap": 2_000_000,
     "pace": "a round every few seconds; asks once which audience comes first",
     "commands": {"start": "python3 loop.py --rounds 2"},
     "outputs": [{"name": "dashboard", "path": "out/dashboard.md"}],
@@ -224,6 +228,14 @@ def run_round(
     return passed
 
 
+def say_alive(said: float | None) -> float:
+    """Say that the paused loop is alive, where it last did so long enough ago; the time it last did."""
+    if said is not None and time.monotonic() - said < ALIVE_EVERY_S:
+        return said
+    loops.emit(LOOP, "heartbeat", {"text": "Paused from the board; it goes on at Resume."})
+    return time.monotonic()
+
+
 def ask_audience(number: int, pace_s: float, wait_s: float = ANSWER_WAIT_S) -> str | None:
     """Ask once which audience comes first, with buttons; go on with a default if nobody answers.
 
@@ -241,20 +253,26 @@ def ask_audience(number: int, pace_s: float, wait_s: float = ANSWER_WAIT_S) -> s
             "options": list(AUDIENCES),
         },
     )
-    waited = 0.0
-    while waited < wait_s:
+    waited, picked, held, said = 0.0, None, False, None
+    while waited < wait_s or held:
         for message in loops.inbox(LOOP):
             if message["signed"] is not True or message["stale"]:
                 continue  # not shown to be from the board, or an answer to an earlier asking
             if message["kind"] == "stop":
                 return None
-            if message["kind"] == "reply":
+            if message["kind"] in ("pause", "resume"):
+                held = message["kind"] == "pause"  # paused while it asks: it goes on at a resume
+            elif message["kind"] == "reply" and picked is None:
                 picked = next(
                     (a["label"] for a in AUDIENCES if a["id"] == message.get("choice")), message["text"]
                 )
-                return picked
+            elif message["kind"] == "reply" and message["text"]:
+                keep_steering(message["text"])  # a note after the answer steers the round that follows
+        if picked is not None and not held:
+            return picked
+        said = say_alive(said) if held else None
         time.sleep(max(pace_s, 0.5))
-        waited += max(pace_s, 0.5)
+        waited += 0 if held else max(pace_s, 0.5)
     loops.emit(
         LOOP,
         "question_closed",
@@ -299,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     first = loops.last_round(LOOP) + 1  # a second start goes on counting
     loops.emit(LOOP, "loop_started", {"rounds": args.rounds})
     for number in range(first, first + args.rounds):
-        messages = loops.inbox(LOOP)
+        messages = wait_while_paused(loops.inbox(LOOP), args.pace)
         if any(m["kind"] == "stop" and m["signed"] is True for m in messages):
             loops.emit(LOOP, "loop_stopped", {"stop_reason": "person", "summary": "Stopped from the board."})
             return 0
@@ -313,11 +331,35 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             audience = picked
+            steering = " ".join(text for text in (steering, kept_steering()) if text)
         done = run_round(number, Clock(pace_s=args.pace), audience, steering)
         if done:
             break
     last_look(done)
     return 0
+
+
+def wait_while_paused(messages: list[dict], pace_s: float) -> list[dict]:
+    """Stand still while the person's last word is a pause, looking into the inbox; a stop ends the wait.
+
+    Hands back everything read meanwhile, so a stop or a note sent during the pause is acted on."""
+    taken = list(messages)
+
+    def last_word(found: list[dict], held: bool) -> bool:
+        words = [m["kind"] for m in found if m["signed"] is True and m["kind"] in ("pause", "resume")]
+        return words[-1] == "pause" if words else held
+
+    def stopped() -> bool:
+        return any(m["kind"] == "stop" and m["signed"] is True for m in taken)
+
+    held, said = last_word(taken, False), None
+    while held and not stopped():
+        said = say_alive(said)
+        time.sleep(max(pace_s, 0.5))
+        fresh = loops.inbox(LOOP)
+        taken += fresh
+        held = last_word(fresh, held)
+    return taken
 
 
 def met_its_goal() -> bool:
@@ -328,7 +370,7 @@ def met_its_goal() -> bool:
 
 
 def kept_steering() -> str:
-    """What `last_look` kept for this start; it is used once."""
+    """What `keep_steering` kept; it is used once."""
     path = HERE / KEPT_STEERING
     if not path.is_file():
         return ""
@@ -337,13 +379,22 @@ def kept_steering() -> str:
     return text
 
 
+def keep_steering(text: str) -> None:
+    """Keep a reply for the round or the start that comes next, after whatever is kept already."""
+    path = HERE / KEPT_STEERING
+    kept = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    write(KEPT_STEERING, " ".join(part for part in (kept, text) if part) + "\n")
+
+
 def last_look(done: bool) -> None:
     """Read the inbox once more before the loop ends.
 
     A stop sent during the last round is taken now and answered; left unread, the next start would
-    take it and end at once. A reply sent that late is kept for the next start.
+    take it and end at once. A pause taken now holds nothing, so the loop says that it ended and
+    does not read as paused. A reply sent that late is kept for the next start.
     """
     messages = [m for m in loops.inbox(LOOP) if m["signed"] is True]
+    words = [m["kind"] for m in messages if m["kind"] in ("pause", "resume")]
     if any(m["kind"] == "stop" for m in messages):
         ending = (
             {"stop_reason": "goal_met", "summary": "A stop came once the goal was met."}
@@ -351,9 +402,16 @@ def last_look(done: bool) -> None:
             else {"stop_reason": "person", "summary": "Stopped from the board during its last round."}
         )
         loops.emit(LOOP, "loop_stopped", ending)
+    elif words[-1:] == ["pause"]:
+        ending = (
+            {"stop_reason": "goal_met", "summary": "A pause came once the goal was met; nothing to hold."}
+            if done
+            else {"stop_reason": "round_cap", "summary": "A pause came as this start ended; nothing to hold."}
+        )
+        loops.emit(LOOP, "loop_stopped", ending)
     late = " ".join(m["text"] for m in messages if m["kind"] == "reply" and m["text"])
     if late:
-        write(KEPT_STEERING, late + "\n")
+        keep_steering(late)
 
 
 if __name__ == "__main__":

@@ -296,6 +296,8 @@ def write_loop(show: Show, base: Path, now: datetime, loops: types.ModuleType) -
         gate = {"round": number, "step": "gate", "status": "ok", "passed": passed}
         emit("step_finished", gate, STEP_MINUTES["gate"])
         verdict: dict[str, object] = {"round": number, "verdict": "continue", "summary": f"{left} open."}
+        if left:
+            verdict["next"] = f"Close the {left} open finding{'s' if left != 1 else ''}, the oldest first."
         if number == last and show.ends == "done":
             verdict.update(verdict="done", stop_reason="goal_met", summary="Both reviewers found nothing.")
         if number == last and show.ends == "failed":

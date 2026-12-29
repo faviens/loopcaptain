@@ -105,7 +105,7 @@ loopcaptain serve --host-name <machine>.<tailnet>.ts.net
    clipboard, a note to yourself), or type it. Whoever opens it first
    on a device that reaches the name is the one let in.
 2. Open it on the phone. It sets the session cookie there, and the
-   phone can then do all the laptop can: read, answer, send a note,
+   phone can then do all the laptop can: read, answer, send a note, pause,
    stop, and press Start, which runs the loop's start command on the
    laptop. The name without the key shows only the page that says
    where the address is.
@@ -161,6 +161,85 @@ from the board.
   <source media="(prefers-color-scheme: dark)" srcset="assets/steer-dark.svg">
   <img alt="How steering reaches a loop: an answer or a stop is appended to the loop's inbox.jsonl as a line signed with that loop's own key, which the loop's helper checks before it acts; Start runs the loop's own commands.start without a shell, with a minimal environment that says where the keys are, and keeps its records in the state folder." src="assets/steer-light.svg">
 </picture>
+
+## 7. Be told when a loop needs you
+
+The board can post a message to one address of yours, so a question
+reaches you when the browser tab is closed. It is off until you set it,
+in your own config file, `~/.config/loopcaptain/config.yaml` or the file
+`LOOPCAPTAIN_CONFIG` names (a `notify:` key in a `loopcaptain.local.yaml`
+is not read, so no repository can ship an address):
+
+```yaml
+notify:
+  url: https://push.example/your-topic
+```
+
+```bash
+loopcaptain notify            # what is set, the address cut to its host
+loopcaptain notify --test     # sends one test message there
+```
+
+1. While `loopcaptain serve` runs, the address gets one message when a
+   loop of a watched repository asks a question, when a question ran out
+   to its default, and when a loop fails, goes quiet (stalled), reaches a
+   cap, stops short of its goal or ends. Each is sent once: an answer
+   causes no second message, and a loop that wakes and goes quiet again
+   in the same round is not sent twice.
+   While a loop is paused its question does not run out, so no message
+   says that it did.
+2. A message is a few lines of plain text. The first says which loop in
+   which repository and what happened; then come the question, its
+   options, its default and when the loop stops waiting; the last line is
+   the loop's page on the board.
+
+   ```text
+   Market scan in research asks you
+   Which market comes first?
+   Options: Europe / Asia
+   Without an answer: Europe, at 14:10 UTC
+   http://127.0.0.1:8484/loop/research/scan
+   ```
+
+3. Not sent: what had already happened when the board started (open
+   questions excepted), anything about a hidden loop or one that stalled
+   weeks ago, and a stop you sent yourself. A failure or an end whose
+   message had not arrived yet when the board was stopped counts as
+   having happened before: the board that starts next does not send it.
+   `serve` says on stopping, by Ctrl-C or by the signal `kill` and a
+   service manager send, how many messages were not delivered.
+4. Which receivers take it. With `format: text`, the default, the message
+   is the body of the POST: a push service that reads a topic's address
+   this way shows it as it is. With `format: json` the body is
+   `{"text": "<message>"}`, which the incoming webhook of a chat
+   service reads; a chat whose own webhook wants another shape may
+   offer a second address that takes this one, which its documentation
+   names. A receiver that wants another shape needs a small relay of
+   your own in between; the board has one shape per format and no
+   adapter per service.
+5. The address is a password: whoever has it can post to your topic or
+   channel, and on a public push service whoever knows the topic's name
+   may be able to read what is sent to it. Pick a long random topic, or a
+   server and a token of your own. The board never prints or logs the address.
+6. A message holds text a loop wrote. With `format: json` the
+   characters a chat's markup is written with are escaped and `@all`,
+   `@everyone`, `@here` and `@channel` are broken; an address a loop
+   writes may still be clickable in the chat. `text: minimal` leaves
+   all of a loop's text out and sends the loop's id, the repository,
+   what happened and the link. `done: false` leaves out the message for
+   a loop that ends.
+7. The link is the board's address on this machine, also where the
+   board runs with `--host-name`: on a phone the message tells you to go
+   to the laptop, or to the page you opened there under the board's name
+   (section 5). A send that fails is
+   tried again a few times over a quarter of an hour, then dropped and
+   noted in the board's log; the board itself is never held up by it. A
+   later try says what the setting says then, and is not made once the
+   question was answered or withdrawn or the loop was hidden. At most
+   20 messages of one loop wait at a time: a newer one takes the place
+   of that loop's oldest. At most 100 wait in all: beyond that a newer
+   one takes the place of the oldest of the loop with the most waiting,
+   which may be another loop's.
 
 ## When a loop does not show
 

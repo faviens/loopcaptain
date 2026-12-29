@@ -126,6 +126,7 @@ main { width: 100%; max-width: var(--page); margin: 0 auto; padding: var(--s4) v
 .pill.stopped::before { border-radius: 1.5px; }
 /* Sleeping: a half moon, the loop said when it is back. */
 .pill.sleeping { background: var(--run-bg); color: var(--run); } .pill.sleeping::before { box-shadow: inset -3px 0 0 0 currentColor; }
+.pill.paused::before { border-radius: 0; box-shadow: none; background: linear-gradient(90deg, currentColor 36%, transparent 36% 64%, currentColor 64%); }
 @keyframes beat { 50% { opacity: .3; } }
 
 /* ---- the parts of one loop: tabs, each its own address ---- */
@@ -237,7 +238,7 @@ table.loops tbody tr:hover td.go i { transform: translateX(3px) rotate(45deg) tr
 table.loops tbody tr:hover { background: var(--tint); }
 table.loops td.name a { color: var(--text); font: 600 var(--t16)/1.3 var(--font-display); letter-spacing: -.01em; }
 table.loops td.name span { display: block; color: var(--text-2); font-size: 13px; margin-top: 2px; }
-table.loops td.goal { color: var(--text-2); max-width: 46ch; }
+table.loops td.why { color: var(--text-2); }
 /* A project is a repository; its loops are the rows under it. */
 table.loops tr.project th { padding-top: var(--s2); padding-bottom: 10px; text-align: left; background: var(--tint); font-weight: 400; }
 table.loops tr.project:hover { background: none; }
@@ -324,6 +325,11 @@ table.runs td.sum details.more summary { display: inline-block; margin-top: 4px;
 table.runs td.sum details.more[open] summary { color: var(--text-2); }
 table.runs td.sum details.more p { margin-top: 4px; color: var(--text-2); }
 table.runs td.what code { font-size: 11px; }
+/* a round's commit: its first ten characters on the page, all of it in the text, so selecting it copies the whole */
+.round-head code.hash { display: inline-block; max-width: calc(10ch + 1.6em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* the checks a round ran, under its steps */
+table.checks caption { padding: 12px 16px 0; text-align: left; font-size: var(--t12); font-weight: 700; color: var(--text-2); }
+table.checks td.item { font-weight: 600; }
 table.runs ol { margin: var(--s1) 0 0; padding: 0; list-style: none; white-space: normal; }
 table.runs ol li { position: relative; padding: 3px 0 3px 30px; line-height: 1.45; }
 table.runs ol li::before { content: attr(data-id); position: absolute; left: 0; top: 4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--heat-4); color: var(--on-heat); }
@@ -434,7 +440,6 @@ table.loops tr.is-failed td.name { box-shadow: inset 4px 0 0 var(--bad-mark); } 
 table.loops tr.is-stalled td.name, table.loops tr.is-capped td.name { box-shadow: inset 4px 0 0 var(--warn-mark); }
 table.loops tr.is-running td.name, table.loops tr.is-sleeping td.name { box-shadow: inset 4px 0 0 var(--run-mark); }
 table.loops tr.is-done td.name { box-shadow: inset 4px 0 0 var(--ok-mark); }
-table.loops td.goal span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .trail { display: flex; justify-content: flex-end; align-items: center; gap: 3px; margin-top: 7px; }
 .trail i { width: 10px; height: 14px; border-radius: 3px; background: var(--heat-1); }
 .trail i.h2 { background: var(--heat-2); } .trail i.h3 { background: var(--heat-3); } .trail i.h4 { background: var(--heat-4); }
@@ -445,12 +450,9 @@ nav.agents { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--s1); fo
 nav.agents a { padding: 2px 10px; border-radius: var(--pill); background: var(--tint-2); color: var(--text); text-decoration: none; }
 nav.agents a[aria-current="true"] { background: var(--accent); color: var(--on-accent); }
 
-/* ---- a phone: the loops table scrolls in its card, and keeps only what decides a click ---- */
+/* ---- a phone ---- */
 .card.flush.tabbed { overflow-x: auto; }
 @media (max-width: 640px) {
-  table.loops td.goal, table.loops th:nth-child(3),
-  table.loops td:nth-child(6), table.loops th:nth-child(6),
-  table.loops td:nth-child(8), table.loops th:nth-child(8) { display: none; }
   table.loops tr.project .where { display: block; margin: 4px 0 0; }
   form.filters input[type="search"] { min-width: 0; width: 100%; }
 }
@@ -461,7 +463,7 @@ main code, .prose a { overflow-wrap: anywhere; }
 
 /* ---- a long label or a long word wraps where it stands instead of widening the page ---- */
 form.choices button { white-space: normal; text-align: left; max-width: 100%; min-width: 0; padding-top: 10px; padding-bottom: 10px; line-height: 1.3; overflow-wrap: anywhere; }
-main p, main li, main dd, main h1, main h2, main h3, main pre.log, table.loops td.goal, table.loops td.name { overflow-wrap: anywhere; }
+main p, main li, main dd, main h1, main h2, main h3, main pre.log, table.loops td.why, table.loops td.name { overflow-wrap: anywhere; }
 main .card, main .ask, main .brief > *, main .steer > * { min-width: 0; }
 
 /* ---- a link in running text is told apart by more than its colour ---- */
@@ -545,10 +547,9 @@ details.project > summary code.branch { font-size: 12px; }
 .project > .summary .count { margin-left: auto; font-size: 13px; color: var(--text-2); }
 .project > .summary .waits { padding: 2px 10px; border-radius: var(--pill); background: var(--accent); color: var(--on-accent); font-size: var(--t12); font-weight: 600; text-decoration: none; }
 details.project table.loops { table-layout: fixed; width: 100%; }
-table.loops col.c-loop { width: 26%; } table.loops col.c-status { width: 11%; } table.loops col.c-goal { width: 20%; }
+table.loops col.c-loop { width: 46%; } table.loops col.c-status { width: 11%; }
 table.loops col.c-rounds { width: 13%; } table.loops col.c-n { width: 7%; } table.loops col.c-last { width: 9%; } table.loops col.c-go { width: 7%; }
 details.project table.loops tbody tr:not(.project) td.name { padding-left: var(--s3); }
-table.loops td.goal span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* ---- connect a loop: three ways, the protocol folded away ---- */
 .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: var(--s3); }
@@ -745,8 +746,15 @@ table { font-size: .86rem; }
 table.loops tbody tr:hover { background: rgb(var(--rgb-ink) / .025); }
 table.loops td.name a { font: 600 .9rem/1.35 var(--font); letter-spacing: 0; }
 table.loops td.name span.id { margin-top: 3px; font-size: .72rem; color: var(--muted); }
+table.loops td .tok { display: block; font-size: .72rem; color: var(--muted); }
 table.loops td.name span.id code { background: none; padding: 0; font-size: inherit; color: inherit; }
-table.loops td.goal { color: var(--ink-2); font-size: .82rem; line-height: 1.45; }
+table.loops td.why { color: var(--ink-2); font-size: .82rem; line-height: 1.45; }
+/* what the loop works toward, under its title: one line each, the whole text in the title */
+table.loops td.name a { display: block; } table.loops td.name a b { font-weight: inherit; }
+table.loops td.name a:hover { text-decoration: none; } table.loops td.name a:hover b { text-decoration: underline; }
+/* inside the row's link and over the layer it spreads across the row: the pointer meets the sentence and its title */
+table.loops td.name span.toward { position: relative; z-index: 1; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: .82rem; font-weight: 400; line-height: 1.45; }
+table.loops td.name span.toward.next { margin-top: 0; color: var(--muted); }
 table.loops td.go { color: var(--muted); font-weight: 500; font-size: .8rem; }
 table.loops tr.is-waiting, table.loops tr.is-failed { background: none; }
 table.loops tr[class^="is-"] td.name { box-shadow: none; }
@@ -840,3 +848,20 @@ figure.trend.worse figcaption .flag { color: var(--bad); }
 /* The answers offered as buttons sit side by side, each as wide as its words, and wrap. */
 .ask form.choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .ask form.choices button { width: auto; min-width: 120px; justify-content: center; text-align: center; padding: 10px 18px; }
+
+/* ---- a phone: a row of the loops table is stacked, the title and its sentence on a line of their
+   own and under them only what decides a click: status, rounds, open findings, cost ---- */
+@media (max-width: 640px) {
+  table.loops, table.loops tbody { display: block; }
+  table.loops colgroup { display: none; }
+  table.loops thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.loops tbody tr:not(.project) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 16px; border-bottom: 1px solid var(--hair); }
+  table.loops tbody tr:not(.project) td { padding: 0; border: 0; }
+  table.loops tbody tr:not(.project) td.name, details.project table.loops tbody tr:not(.project) td.name, div.project table.loops tbody tr td.name { flex: 0 0 100%; min-width: 0; padding: 0; box-shadow: none; }
+  table.loops tbody tr.is-waiting { box-shadow: inset 3px 0 0 var(--accent); }
+  table.loops td:nth-child(5), table.loops td:nth-child(7), table.loops td.go { display: none; }
+  table.loops td:nth-child(4):not(:empty)::after { content: " open"; color: var(--muted); }
+  table.loops td.why { flex: 1 1 0; min-width: 0; }
+  table.loops .trail { display: inline-flex; margin: 0 0 0 8px; vertical-align: -2px; }
+  table.loops .stuck { display: inline; margin: 0 0 0 6px; }
+}

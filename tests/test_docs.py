@@ -86,6 +86,8 @@ def test_the_first_screen_says_what_it_is_in_the_words_people_search() -> None:
 
     for word in ("open protocol", "agent loop", "dashboard", "monitor", "steer", "human in the loop"):
         assert word in opening, word
+    for word in ("uvx loopcaptain demo", "no telemetry", "no account"):
+        assert word in opening, word
     assert description == site and len(description) <= 120
 
 
@@ -109,6 +111,13 @@ def test_the_security_pages_show_how_a_browser_gets_in_and_steering_reaches_a_lo
 
     assert f'srcset="docs/assets/{name}-dark.svg"' in on_the_code_host
     assert f'srcset="assets/{name}-dark.svg"' in on_the_site
+
+
+def test_the_pages_that_name_the_platforms_say_where_windows_stands() -> None:
+    """A Windows user read "macOS or Linux" and could not tell whether to try WSL or give up."""
+    for name in ("README.md", "docs/installation.md"):
+        text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+        assert "inside WSL 2" in text and "does not run on Windows itself" in text, name
 
 
 INSTALL_PAGES = ("README.md", "AGENTS.md", "docs/installation.md", "standard/AGENTS.md")

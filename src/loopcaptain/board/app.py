@@ -14,10 +14,12 @@ import logging
 import posixpath
 import re
 import secrets
+import signal
+import threading
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, cast
@@ -44,6 +46,7 @@ from loopcaptain.board.discover import (
     load_config,
     load_loop,
     loops_of,
+    own_config,
     put_aside,
     reason,
     unreadable_folders,
@@ -52,8 +55,17 @@ from loopcaptain.board.errors import add_error_pages, secured
 from loopcaptain.board.files import TEXT_SUFFIXES, inside, is_named, named_paths, read_bounded
 from loopcaptain.board.filters import ago, lead, minutes, place, stamp, tokens, usd
 from loopcaptain.board.graph import layout
-from loopcaptain.board.overview import APART, GROUPS, filter_views, group_of, projects_of, repeated_ids
-from loopcaptain.board.steer import Runner
+from loopcaptain.board.notify import Notifier, read_settings
+from loopcaptain.board.overview import (
+    APART,
+    GROUPS,
+    filter_views,
+    group_of,
+    projects_of,
+    repeated_ids,
+    toward,
+)
+from loopcaptain.board.steer import Runner, views_as_shown
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
 from loopcaptain.protocol import spec_text, store
@@ -90,9 +102,22 @@ GRID_ROUNDS = 30
 ROWS_SHOWN = 300
 #: A status change further ahead than this is left to a later page load.
 TURN_HORIZON = timedelta(days=7)
-STOPPABLE = frozenset({"running", "sleeping", "stalled", "waiting", "idle"})
-#: The statuses in which a loop is under way or has said when it is back.
-STARTED_ELSEWHERE = frozenset({"running", "sleeping"})
+STOPPABLE = frozenset({"running", "sleeping", "stalled", "paused", "waiting", "idle"})
+#: Said after a Stop or a Resume that nothing may be running to read: a session of a coding agent
+#: reads its inbox only when a turn ends, and an idle one has no turn.
+IDLE_SESSION = "An agent session that sits idle does nothing until you write to it in the agent"
+#: The statuses in which a pause can be taken: a paused loop is offered Resume instead, and an
+#: idle one only while it shows life (`can_pause`).
+PAUSABLE = STOPPABLE - {"paused", "idle"}
+#: The statuses in which a loop is under way, stands still for a pause or has said when it is back.
+STARTED_ELSEWHERE = frozenset({"running", "sleeping", "paused"})
+#: What a line of the inbox says where it carries no text, by its kind.
+SAID_WITHOUT_TEXT = {
+    "reply": "",
+    "stop": "Stop after the current round.",
+    "pause": "Stand still until Resume.",
+    "resume": "Go on.",
+}
 #: Overview order: what needs the person first, then what moves, then the rest.
 STATUS_ORDER = (
     "waiting",
@@ -100,6 +125,7 @@ STATUS_ORDER = (
     "stalled",
     "running",
     "sleeping",
+    "paused",
     "capped",
     "idle",
     "stopped",
@@ -125,6 +151,15 @@ class StaleForm(Exception):
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 
+def can_pause(state: LoopState) -> bool:
+    """Whether a pause sent now would be taken where it is meant.
+
+    An idle loop that shows life may be at work: an agent session its Stop hook reports writes its
+    lines when a turn ends, and a loop may sleep between rounds without saying so. An idle loop
+    that is silent runs nothing: a pause would wait unread and hold its next start at once."""
+    return state.status in PAUSABLE or (state.status == "idle" and state.shows_life)
+
+
 def asset_stamp() -> str:
     """A short digest of the stylesheet and the script: in their address, so a browser never keeps
     an old copy once either changes."""
@@ -144,9 +179,12 @@ def make_templates() -> Jinja2Templates:
     templates.env.globals["settle_words"] = SETTLE_WORDS
     templates.env.globals["asset_stamp"] = asset_stamp
     templates.env.globals["stoppable"] = STOPPABLE
+    templates.env.globals["can_pause"] = can_pause
+    templates.env.globals["said_without_text"] = SAID_WITHOUT_TEXT
     templates.env.globals["group_of"] = group_of
     templates.env.globals["no_progress"] = no_progress_signs
     templates.env.globals["trail_of"] = trail_of
+    templates.env.globals["toward"] = toward
     return templates
 
 
@@ -249,14 +287,7 @@ def create_app(
         return repo, manifest, load_loop(repo, loop_id, process_alive=bool(process and process.alive))
 
     def all_views() -> list[LoopView]:
-        views = []
-        cfg = config()
-        for repo in find_repos(cfg):
-            for home, loop_id in loops_of(repo):
-                process = steer.process(home, loop_id)
-                view = load_loop(home, loop_id, process_alive=bool(process and process.alive))
-                views.append(replace(view, hidden=put_aside(cfg, home, loop_id)))
-        return views
+        return views_as_shown(config(), steer)
 
     def same_id_elsewhere(repo_key: str, loop_id: str) -> tuple[str, ...]:
         """The other watched repositories that have a loop with this id, by their keys."""
@@ -654,7 +685,67 @@ def create_app(
             return back(repo_key, loop_id, tab=tab, error=str(problem))
         under_way = view.state is not None and view.state.status in ("running", "stalled", "waiting")
         then = "ends after its current round" if under_way else "reads it at its next start and runs no round"
-        return back(repo_key, loop_id, tab=tab, note=f"Stop sent. The loop {then}.")
+        if view.state is not None and view.state.status == "paused":
+            then = "reads it where it stands still and ends"
+        session = "" if under_way else f" {IDLE_SESSION}: it takes the stop when that turn ends."
+        return back(repo_key, loop_id, tab=tab, note=f"Stop sent. The loop {then}.{session}")
+
+    @app.post("/loop/{repo_key}/{loop_id}/pause", name="loop_pause")
+    def loop_pause(
+        repo_key: str, loop_id: str, token: Annotated[str, Form()], tab: Annotated[str, Form()] = ""
+    ) -> Response:
+        check_token(token, repo_key, loop_id)
+        repo, _, view = view_of(repo_key, loop_id)
+        state = view.state
+        if state and state.pause_requested:
+            return back(repo_key, loop_id, tab=tab, note="A pause is already waiting for the loop.")
+        if state and state.status == "paused" and not state.resume_requested:
+            return back(repo_key, loop_id, tab=tab, note="The loop is already paused.")
+        if state and state.status != "paused" and not can_pause(state):
+            # Nothing would read it now, and the next start would read it and stand still at once.
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                error=f"No pause was sent: this loop is {state.status} and nothing is running to take it.",
+            )
+        try:
+            store.append_inbox(repo.path, loop_id, "pause", keys=board_keys())
+        except StoreError as problem:
+            return back(repo_key, loop_id, tab=tab, error=str(problem))
+        return back(
+            repo_key,
+            loop_id,
+            tab=tab,
+            note="Pause sent. The loop takes it when it next reads its inbox and stands still until Resume.",
+        )
+
+    @app.post("/loop/{repo_key}/{loop_id}/resume", name="loop_resume")
+    def loop_resume(
+        repo_key: str, loop_id: str, token: Annotated[str, Form()], tab: Annotated[str, Form()] = ""
+    ) -> Response:
+        check_token(token, repo_key, loop_id)
+        repo, _, view = view_of(repo_key, loop_id)
+        state = view.state
+        if state and state.resume_requested and state.status == "paused":
+            return back(repo_key, loop_id, tab=tab, note="A resume is already waiting for the loop.")
+        if state and state.status != "paused" and not state.pause_requested:
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                error="No resume was sent: this loop is not paused and no pause is waiting for it.",
+            )
+        try:
+            store.append_inbox(repo.path, loop_id, "resume", keys=board_keys())
+        except StoreError as problem:
+            return back(repo_key, loop_id, tab=tab, error=str(problem))
+        return back(
+            repo_key,
+            loop_id,
+            tab=tab,
+            note=f"Resume sent. The loop goes on when it next reads its inbox. {IDLE_SESSION}.",
+        )
 
     @app.post("/loop/{repo_key}/{loop_id}/start", name="loop_start")
     def loop_start(
@@ -875,5 +966,39 @@ def serve(port: int, session: Session, named_sessions: Mapping[str, Session] | N
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     named = dict(named_sessions or {})
-    app = create_app(allowed_hosts=board_hosts(port, list(named)), session=session, named_sessions=named)
-    uvicorn.run(app, host=HOST, port=port, log_level="warning")
+    runner = Runner()
+    # Beside the board, never in a request: it sends only where the config names an address.
+    notifier = Notifier(
+        lambda at: views_as_shown(load_config(), runner, at),
+        lambda: read_settings(own_config()),
+        base=f"http://{HOST}:{port}",
+    )
+    notifier.start()
+    taken: list[int] = []
+
+    def ended(signum: int, frame: object) -> None:
+        taken.append(signum)
+        raise SystemExit(128 + signum)
+
+    # The server hands a signal that ended it back to the handler that was there before, which
+    # for SIGTERM ends the process on the spot: with this one the lines below still run.
+    main = threading.current_thread() is threading.main_thread()
+    before = signal.signal(signal.SIGTERM, ended) if main else None
+    try:
+        uvicorn.run(
+            create_app(
+                runner=runner,
+                allowed_hosts=board_hosts(port, list(named)),
+                session=session,
+                named_sessions=named,
+            ),
+            host=HOST,
+            port=port,
+            log_level="warning",
+        )
+    finally:
+        notifier.stop()
+        if main:
+            signal.signal(signal.SIGTERM, before)
+        if taken:
+            signal.raise_signal(taken[0])  # and ends as a process that was ended by it
