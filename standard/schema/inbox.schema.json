@@ -80,7 +80,9 @@
     "kind": {
       "enum": [
         "reply",
-        "stop"
+        "stop",
+        "pause",
+        "resume"
       ],
       "title": "Kind",
       "type": "string"

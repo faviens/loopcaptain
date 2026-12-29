@@ -39,9 +39,17 @@ StepKind = Literal["plan", "research", "analyse", "build", "review", "gate", "ve
 StepStatus = Literal["ok", "failed", "skipped"]
 Severity = Literal["material", "minor"]
 Verdict = Literal["continue", "done", "wait", "stopped", "failed"]
-#: Why a round ended the way it did, where the verdict alone does not say.
+#: Why a round ended the way it did, where the verdict alone does not say. The list does not grow
+#: within version 1: a reader refuses the whole line of a reason it does not know.
 StopReason = Literal[
-    "goal_met", "round_cap", "cost_cap", "runtime_cap", "person", "no_progress", "error", "impossible"
+    "goal_met",
+    "round_cap",
+    "cost_cap",
+    "runtime_cap",
+    "person",
+    "no_progress",
+    "error",
+    "impossible",
 ]
 #: Whether a round's work was kept or thrown away (an experiment that made things worse).
 Outcome = Literal["kept", "discarded"]
@@ -53,7 +61,8 @@ Better = Literal["higher", "lower"]
 #: How a finding was settled.
 Resolution = Literal["fixed", "accepted", "wontfix", "false_positive", "duplicate"]
 CheckResult = Literal["pass", "partly", "fail", "blocked"]
-InboxKind = Literal["reply", "stop"]
+#: What the person sends: text for the loop, an end, a standstill and its end.
+InboxKind = Literal["reply", "stop", "pause", "resume"]
 
 
 def is_slug(value: str) -> bool:
@@ -64,6 +73,18 @@ def as_slug(value: str) -> str:
     if not is_slug(value):
         raise ValueError(f"{value!r} is not an id: lowercase letters, digits, '.', '-', '_', at most 64")
     return value
+
+
+def whole_count(value: object) -> int | None:
+    """A count as a field added to version 1 reads it: a whole number of at least 1, else none.
+
+    The name was any loop's to use before the standard took it, so a value of another shape must
+    not make a `loop.json` that was valid unreadable; `validate` warns of it. A whole number
+    written with a point or an exponent (`2000000.0`, `2e6`) is one, as the JSON schema reads it.
+    """
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
 def aware_time(value: datetime | None) -> datetime | None:
@@ -163,6 +184,8 @@ class Manifest(Record):
     round_cap: int | None = Field(default=None, ge=1)
     runtime_cap_minutes: int | None = Field(default=None, ge=1)
     cost_cap_usd: float | None = Field(default=None, gt=0)
+    #: Counted as `Cost.tokens` counts: in, out, cache read and cache write together.
+    token_cap: int | None = Field(default=None, ge=1)
     pace: str = ""
     #: Commands the board may run in the repository, by name. Only "start" has a button.
     commands: dict[str, str] = Field(default_factory=dict)
@@ -171,6 +194,7 @@ class Manifest(Record):
     state: list[StateFile] = Field(default_factory=list)
 
     _id = field_validator("id")(as_slug)
+    _token_cap = field_validator("token_cap", mode="before")(whole_count)
 
     @field_validator("protocol")
     @classmethod
