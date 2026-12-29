@@ -356,3 +356,26 @@ def test_a_process_report_that_is_no_process_reads_as_none(far: Far, tmp_path: P
     path.write_text(json.dumps(kept), encoding="utf-8")
 
     assert Runner(tmp_path / "near-state").process(repo, "scan") is None
+
+
+def test_the_same_loop_id_on_two_machines_is_no_warning(far: Far, near: Path, tmp_path: Path) -> None:
+    near.write_text("machines:\n  - far\n  - other\n", encoding="utf-8")
+    turn("far", far.ask)
+    turn("other", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=True))
+
+    assert "the same id" not in client.get("/").text
+    assert "also has a loop with this id" not in client.get(f"/loop/{COPY}/scan").text
+
+
+def test_the_page_says_when_the_machine_could_not_read_the_loop(far: Far, tmp_path: Path) -> None:
+    turn("far", far.ask)
+    (far_repo(far) / ".loops" / "scan" / "loop.json").write_text("{ not json", encoding="utf-8")
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=True))
+
+    page = client.get(f"/loop/{COPY}/scan").text
+
+    assert "could not read this loop at the last sync" in page and "Invalid JSON" in page

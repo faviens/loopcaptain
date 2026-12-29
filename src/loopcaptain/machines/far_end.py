@@ -72,6 +72,7 @@ def pull(have: object, have_files: object) -> dict[str, Any]:
         raise StoreError("`have` and `have_files` are objects, by repository key")
     runner = Runner()
     budget = [LOG_BYTES_A_TURN]
+    room = [MAX_FILES_BYTES]
     repos = []
     for repo in find_repos(load_config()):
         held = have.get(repo.key)
@@ -79,7 +80,7 @@ def pull(have: object, have_files: object) -> dict[str, Any]:
         files = have_files.get(repo.key)
         files = files if isinstance(files, Mapping) else {}
         loops = [
-            loop_reply(home, loop_id, held.get(loop_id), files, runner, budget)
+            loop_reply(home, loop_id, held.get(loop_id), files, runner, budget, room)
             for home, loop_id in loops_of(repo)
         ]
         repos.append({"key": repo.key, "loops": loops})
@@ -136,7 +137,13 @@ def end(key: object, loop_id: object) -> dict[str, Any]:
 
 
 def loop_reply(
-    repo: Repo, loop_id: str, held: object, held_files: Mapping[Any, Any], runner: Runner, budget: list[int]
+    repo: Repo,
+    loop_id: str,
+    held: object,
+    held_files: Mapping[Any, Any],
+    runner: Runner,
+    budget: list[int],
+    room: list[int],
 ) -> dict[str, Any]:
     """One loop's files and what only its machine knows; a loop that cannot be read is named with
     the reason, and the others are still sent."""
@@ -154,18 +161,19 @@ def loop_reply(
                 None if read_board_keys() is None else sorted(untrusted_ids(inbox, loop_id, folder))
             ),
             "process": process_of(runner, repo, loop_id),
-            "files": named_files_of(repo, loop_id, held_files),
+            "files": named_files_of(repo, loop_id, held_files, room),
         }
     except (StoreError, OSError) as error:
         log.debug("cannot hand out %s in %s: %s", loop_id, repo.path, reason(error))
         return {"id": loop_id, "error": reason(error)}
 
 
-def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any]) -> dict[str, Any]:
+def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any], room: list[int]) -> dict[str, Any]:
     """The files this loop names that this machine's board would show: text files inside the
     repository, none with a private name, each within the size the board shows. `names` lists
-    them all; `texts` holds those the asking machine does not hold in this state, up to
-    `MAX_FILES_BYTES` a turn, the rest at the next."""
+    them all; `texts` holds those the asking machine does not hold in this state, as far as
+    `room` has bytes left: all loops of one reply share `MAX_FILES_BYTES`, the rest comes at the
+    next turns."""
     manifest = store.read_manifest(repo.path, loop_id)
     events, _ = store.read_events(repo.path, loop_id)
     records = [manifest.model_dump(mode="json"), *(event.model_dump(mode="json") for event in events)]
@@ -173,7 +181,6 @@ def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any]) -> dict[st
     root = repo.path.resolve()
     names: list[str] = []
     texts: dict[str, str] = {}
-    sent = 0
     for named in sorted(named_paths(records) | frozenset(named_files(repo.path, command.argv))):
         if PurePosixPath(named).suffix.lower() not in TEXT_SUFFIXES:
             continue  # before the disk is asked: every text of every record is a candidate
@@ -189,12 +196,9 @@ def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any]) -> dict[st
         if data is None or text is None:
             continue
         names.append(relative.as_posix())
-        if (
-            held.get(relative.as_posix()) != hashlib.sha256(data).hexdigest()
-            and sent + len(data) <= MAX_FILES_BYTES
-        ):
+        if held.get(relative.as_posix()) != hashlib.sha256(data).hexdigest() and len(data) <= room[0]:
             texts[relative.as_posix()] = text
-            sent += len(data)
+            room[0] -= len(data)
     return {"names": names, "texts": texts}
 
 
@@ -211,7 +215,8 @@ def tail(text: str, held: object, budget: list[int]) -> dict[str, Any]:
     """What follows the bytes the asking machine holds, where the log still starts with them;
     else the log from 0. No more than `budget` has left for this reply, cut at the end of a line:
     the rest comes with the next turns, so the first reply of a machine with long logs stays one
-    the asking machine reads."""
+    the asking machine reads. `more` says that lines were held back, so a reply with no text is
+    not read as an empty log."""
     data = text.encode("utf-8")
     size = held.get("size") if isinstance(held, Mapping) else None
     known = (
@@ -222,14 +227,14 @@ def tail(text: str, held: object, budget: list[int]) -> dict[str, Any]:
         and hashlib.sha256(data[:size]).hexdigest() == held.get("sha256")
     )
     start = size if known and isinstance(size, int) else 0
-    rest = data[start:]
+    rest = whole = data[start:]
     if len(rest) > budget[0]:
         cut = rest.rfind(b"\n", 0, budget[0]) + 1
         if cut == 0 and budget[0] == LOG_BYTES_A_TURN:
             cut = rest.find(b"\n") + 1  # one line longer than a whole reply's share still travels
         rest = rest[:cut]
     budget[0] -= len(rest)
-    return {"from": start, "text": rest.decode("utf-8")}
+    return {"from": start, "text": rest.decode("utf-8"), "more": len(rest) < len(whole)}
 
 
 def process_of(runner: Runner, repo: Repo, loop_id: str) -> dict[str, Any] | None:

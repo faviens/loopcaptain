@@ -22,7 +22,15 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from loopcaptain.board.copies import HEARD_FILE, Heard, folder_of, heard_of, repos_of, requests_of
+from loopcaptain.board.copies import (
+    HEARD_FILE,
+    REQUEST_KEPT,
+    Heard,
+    folder_of,
+    heard_of,
+    repos_of,
+    requests_of,
+)
 from loopcaptain.board.discover import safe_key
 from loopcaptain.board.files import TEXT_SUFFIXES, is_private
 from loopcaptain.board.steer import private_folder, write_private
@@ -48,8 +56,6 @@ SSH_FAILED = 255
 NOT_FOUND = 127
 SAID_CHARS = 300
 PRIVATE_MODE = 0o600
-#: How long a Start or an End waits for a machine that is away before it is dropped.
-REQUEST_KEPT = timedelta(seconds=120)
 #: How long a copy whose loop the machine no longer lists is kept for a line not delivered yet.
 KEPT_UNDELIVERED = timedelta(days=1)
 #: A repository key is a folder name here; no file system takes much more.
@@ -110,8 +116,9 @@ def turn(name: str, ask: Ask) -> Heard:
             except (OSError, ValueError) as error:
                 # A name too long, a file where a folder is: this loop is left out, the rest is kept.
                 problem = f"cannot be copied: {error.strerror if isinstance(error, OSError) else error}"
-            if problem and not loop.get("error"):
+            if problem:
                 left_out.append(f"{key}/{loop_id}: {problem}")
+            if problem and not loop.get("error"):
                 rejected.add(f"{key}/{loop_id}")
                 continue
             holds, undelivered = delivered(name, ask, key, loop_id, loop) if not problem else ([], "")
@@ -347,7 +354,8 @@ def copied(folder: Path, loop: Mapping[str, Any]) -> str:
     if not same_text(folder / MANIFEST_FILE, manifest):
         write_private(folder / MANIFEST_FILE, manifest)
     if start == 0:
-        if not same_text(log_file, gained):
+        held_back = not gained and isinstance(events, dict) and events.get("more") is True
+        if not held_back and not same_text(log_file, gained):
             write_private(log_file, gained)
     elif gained:
         append_text(log_file, gained)

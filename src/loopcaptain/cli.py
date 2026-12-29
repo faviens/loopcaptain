@@ -821,7 +821,7 @@ def heard_line(name: str, heard: Heard) -> str:
     if heard.heard is None:
         return f"{name}: never heard from; `loopcaptain machines sync` asks it"
     count = f"{heard.loops} loop{'' if heard.loops == 1 else 's'}"
-    left = f", {len(heard.left_out)} left out" if heard.left_out else ""
+    left = "".join(f"\n  left out: {what}" for what in heard.left_out)
     return f"{name}: {count}, {last}{left}"
 
 

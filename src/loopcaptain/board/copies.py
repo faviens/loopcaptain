@@ -34,6 +34,8 @@ REQUESTS_FOLDER = "requests"
 #: A machine that did not answer for this long is named on the first page. The sync asks every
 #: few seconds, so a minute of silence is a machine that is off, or a sync that does not run.
 QUIET_AFTER = timedelta(seconds=60)
+#: How long a Start or an End waits for a machine that is away before it is dropped.
+REQUEST_KEPT = timedelta(seconds=120)
 
 
 def is_plain(name: object) -> bool:
@@ -104,12 +106,19 @@ def requests_of(name: str) -> Path:
 
 def waiting_there(machine: str, key: str, loop_id: str) -> str:
     """What the person asked for a loop on another machine that the sync has not carried yet:
-    "start", "end", or "" where nothing waits."""
+    "start", "end", or "" where nothing waits. One that waited longer than `REQUEST_KEPT` is
+    sent no more, so it does not read as on its way where no sync runs."""
     for path in sorted(requests_of(machine).glob("*.json")):
         try:
             wanted = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(wanted, dict) and (wanted.get("key"), wanted.get("loop")) == (key, loop_id):
+        if not isinstance(wanted, dict) or (wanted.get("key"), wanted.get("loop")) != (key, loop_id):
+            continue
+        try:
+            late = now() - datetime.fromisoformat(str(wanted.get("asked"))) > REQUEST_KEPT
+        except (ValueError, TypeError):
+            late = True
+        if not late:
             return str(wanted.get("do") or "")
     return ""

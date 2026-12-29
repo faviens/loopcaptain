@@ -65,7 +65,7 @@ from loopcaptain.board.overview import (
     filter_views,
     group_of,
     projects_of,
-    repeated_ids,
+    repeated_on_a_machine,
     toward,
 )
 from loopcaptain.board.steer import Runner, ask_there, views_as_shown, waiting_there
@@ -292,8 +292,12 @@ def create_app(
 
     def same_id_elsewhere(repo_key: str, loop_id: str) -> tuple[str, ...]:
         """The other watched repositories that have a loop with this id, by their keys."""
-        pairs = ((repo.key, name) for repo in find_repos(config()) for name in store.loop_ids(repo.path))
-        return tuple(key for key in repeated_ids(pairs).get(loop_id, ()) if key != repo_key)
+        found = (
+            (repo.machine, repo.key, name)
+            for repo in find_repos(config())
+            for name in store.loop_ids(repo.path)
+        )
+        return tuple(key for key in repeated_on_a_machine(found).get(loop_id, ()) if key != repo_key)
 
     #: The views the header last counted, and the file stats and second they were read at: every
     #: page shows the board's figures, and a page that reloads itself must not re-read every loop.
@@ -436,7 +440,9 @@ def create_app(
             "error": error or told,
             "note": note,
             "unreadable": unreadable,
-            "repeated": repeated_ids((view.repo.key, view.loop_id) for view in views),
+            "repeated": repeated_on_a_machine(
+                (view.repo.machine, view.repo.key, view.loop_id) for view in views
+            ),
             "token": token,
             "pulse": overview_fingerprint() if not error else "error",
             "turn_at": turn_at(views),
@@ -496,6 +502,7 @@ def create_app(
             "undelivered": undelivered(repo, state),
             "on_its_way": waiting_there(repo, loop_id),
             "last_there": last_there(repo, loop_id),
+            "unread_there": unread_there(repo, loop_id),
             "charts": charts_of(state),
             "stuck": no_progress_signs(state),
             "report": validate_loop(repo.path, loop_id),
@@ -852,6 +859,14 @@ def last_there(repo: Repo, loop_id: str) -> dict[str, object] | None:
     except ValueError:
         at = None
     return {"do": told.get("do"), "ok": told.get("ok") is True, "text": str(told.get("text") or ""), "at": at}
+
+
+def unread_there(repo: Repo, loop_id: str) -> str:
+    """Why a loop's machine could not read the loop at the last turn of the sync, "" where it could:
+    the page then shows the loop as it last stood."""
+    return (
+        str(heard_of(repo.machine).loop(repo.path.name, loop_id).get("error") or "") if repo.machine else ""
+    )
 
 
 def undelivered(repo: Repo, state: LoopState) -> frozenset[str]:

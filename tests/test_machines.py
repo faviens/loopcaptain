@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -577,3 +578,70 @@ def test_sync_without_a_named_machine_says_how_to_name_one(
 
     assert main(["machines", "sync", "--once"]) == 1
     assert "loopcaptain machines add" in capsys.readouterr().err
+
+
+def test_a_loop_its_machine_cannot_read_is_named_with_the_reason(
+    scan: Path, far: Far, capsys: pytest.CaptureFixture[str]
+) -> None:
+    turn("far", far.ask)
+    there(scan, "loop.json").write_text("{ not json", encoding="utf-8")
+
+    heard = turn("far", far.ask)
+
+    assert len(heard.left_out) == 1 and heard.left_out[0].startswith("some-repo/scan: ")
+    assert copy_of().is_dir()
+    assert main(["machines"]) == 0
+    assert heard.left_out[0] in capsys.readouterr().out
+
+
+def test_a_log_the_reply_has_no_room_for_is_not_sent_as_an_empty_one() -> None:
+    assert far_end.tail('{"a": 1}\n', None, [0]) == {"from": 0, "text": "", "more": True}
+
+
+def test_a_reply_that_held_the_log_back_leaves_the_copy_as_it_was(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    held = (copy_of() / "events.jsonl").read_bytes()
+    manifest = there(scan, "loop.json").read_text(encoding="utf-8")
+
+    turn("far", hostile(manifest=manifest, events={"from": 0, "text": "", "more": True}))
+
+    assert held and (copy_of() / "events.jsonl").read_bytes() == held
+
+
+def test_the_files_of_all_loops_share_what_one_reply_carries(
+    scan: Path, far: Far, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tmp_path / "other-repo"
+    other.mkdir()
+    for repo in (scan, other):
+        (repo / "notes.md").write_text("n" * 600, encoding="utf-8")
+    shutil.copytree(scan / ".loops", other / ".loops")
+    name_files(scan, "notes.md")
+    name_files(other, "notes.md")
+    far.config.write_text(f"repos:\n  - {scan}\n  - {other}\n", encoding="utf-8")
+    monkeypatch.setattr(far_end, "MAX_FILES_BYTES", 1000)
+
+    turn("far", far.ask)
+    first = [
+        (copy_of(repo=name).parent.parent / "notes.md").is_file() for name in ("some-repo", "other-repo")
+    ]
+    turn("far", far.ask)
+    second = [
+        (copy_of(repo=name).parent.parent / "notes.md").is_file() for name in ("some-repo", "other-repo")
+    ]
+
+    assert sorted(first) == [False, True] and second == [True, True]
+
+
+def test_a_start_nothing_carried_for_two_minutes_is_no_longer_on_its_way(far: Far) -> None:
+    turn("far", far.ask)
+    repo = next(repo for repo in find_repos(load_config()) if repo.machine == "far")
+    ask_there(repo, "scan", "start", command="echo")
+    assert waiting_there(repo, "scan") == "start"
+
+    (request,) = requests_of("far").glob("*.json")
+    kept = json.loads(request.read_text(encoding="utf-8"))
+    kept["asked"] = (now() - timedelta(minutes=3)).isoformat()
+    request.write_text(json.dumps(kept), encoding="utf-8")
+
+    assert waiting_there(repo, "scan") == ""

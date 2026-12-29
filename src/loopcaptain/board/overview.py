@@ -132,6 +132,20 @@ def repeated_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]
     return {loop_id: tuple(repos) for loop_id, repos in where.items() if len(repos) > 1}
 
 
+def repeated_on_a_machine(found: Iterable[tuple[str, str, str]]) -> dict[str, tuple[str, ...]]:
+    """`repeated_ids` machine by machine: `found` is (machine, repository key, loop id). The same
+    repository on two machines has the same loop ids, and its loops are told apart by the machine's
+    name on every page."""
+    by_machine: dict[str, list[tuple[str, str]]] = {}
+    for machine, repo_key, loop_id in found:
+        by_machine.setdefault(machine, []).append((repo_key, loop_id))
+    repeated: dict[str, tuple[str, ...]] = {}
+    for pairs in by_machine.values():
+        for loop_id, keys in repeated_ids(pairs).items():
+            repeated[loop_id] = (*repeated.get(loop_id, ()), *keys)
+    return repeated
+
+
 #: Statuses that are over; the overview folds them away unless asked.
 FINISHED = frozenset({"done", "stopped"})
 

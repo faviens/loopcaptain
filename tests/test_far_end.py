@@ -51,7 +51,7 @@ def test_a_first_pull_hands_out_the_three_files_of_a_watched_loop(watched: Path)
     loop = only_loop(reply)
     assert loop["id"] == "scan"
     assert json.loads(loop["manifest"])["title"] == "Market scan"
-    assert loop["events"] == {"from": 0, "text": log_of(watched).read_text(encoding="utf-8")}
+    assert loop["events"] == {"from": 0, "text": log_of(watched).read_text(encoding="utf-8"), "more": False}
     assert loop["inbox"] == ""
 
 
@@ -77,7 +77,8 @@ def test_a_later_pull_sends_only_what_the_log_gained(watched: Path) -> None:
 
     events = only_loop(pull(have_of(before)))["events"]
 
-    assert events == {"from": len(before.encode("utf-8")), "text": log_of(watched).read_text()[len(before) :]}
+    gained = log_of(watched).read_text()[len(before) :]
+    assert events == {"from": len(before.encode("utf-8")), "text": gained, "more": False}
 
 
 def test_a_log_that_was_written_anew_is_sent_whole(watched: Path) -> None:
@@ -86,7 +87,7 @@ def test_a_log_that_was_written_anew_is_sent_whole(watched: Path) -> None:
 
     events = only_loop(pull(have_of(before)))["events"]
 
-    assert events == {"from": 0, "text": log_of(watched).read_text(encoding="utf-8")}
+    assert events == {"from": 0, "text": log_of(watched).read_text(encoding="utf-8"), "more": False}
 
 
 def test_a_last_line_still_being_written_is_not_sent(watched: Path) -> None:
