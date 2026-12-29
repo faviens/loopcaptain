@@ -76,7 +76,36 @@ reaches a loop:
    A process with the user's full file access can read all of these too.
 6. **The network:** the board listens on `127.0.0.1` only and answers only
    to its own host name. No page loads anything from another origin.
-   Nothing is sent off the machine.
+   Nothing is sent off the machine unless the person's own config
+   (`~/.config/loopcaptain/config.yaml`, or the file `LOOPCAPTAIN_CONFIG`
+   names) holds an address under `notify:`; the key is not read from a
+   `loopcaptain.local.yaml`, which a repository could ship. That address
+   is the one thing the board sends to, and only while `serve` runs: one
+   POST per message when a
+   watched loop asks, when a question ran out, and when a loop fails,
+   goes quiet, reaches a cap, stops short or ends. Only `http` and
+   `https` addresses are taken, `https` for every host but this machine;
+   no redirect is followed, every request has a timeout, and nothing is
+   taken back from the answer. The address may itself be a secret, as a
+   webhook's is: the board never logs or prints it and puts it on no
+   page, a failure is named by its kind, and `loopcaptain notify` shows
+   the host alone. Whoever can read the config can read the address.
+   A message carries words a loop wrote, which an agent may have chosen:
+   the loop's title, a question with its options and default, a round's
+   summary. They go out as plain text of bounded length, without
+   characters that do not show, to the receiver the person chose. With
+   `format: json`, which chat webhooks read as markup, `&`, `<` and `>`
+   in the message are escaped and `@everyone`, `@here`, `@channel` and
+   `@all` are broken by a blank that does not show, so a loop's words
+   cannot use the markup written with those characters or call everyone
+   by those four words. Nothing else is changed: an address a loop
+   writes, bare or as a Markdown link, may still be clickable in the
+   receiving chat, and a mention written another way still calls. With
+   `format: text` the words go as they are, and a receiver that renders
+   links or markup renders them.
+   `text: minimal` sends only the loop's id, the repository's folder
+   name, what happened and the board's address for the loop. What was
+   sent is remembered in the state folder as digests, naming no loop.
 7. **Who may use it:** every request, reading a page included, needs the
    session cookie that the address printed by `loopcaptain serve` sets;
    only the stylesheet, the script and the font are served without it.

@@ -910,8 +910,8 @@ the laptop. The board answers only on 127.0.0.1 and asks for its session cookie,
 needs a private route to the board, or a channel that carries the steering for it.
 
 **Rejected.** A native phone app, email, SMS and Signal. A public tunnel: it would put the
-board, and the command it may start, on the internet. A push service such as ntfy stays a
-possible later channel.
+board, and the command it may start, on the internet. A push service is reached by the
+`notify` address of section 46, which only sends.
 
 ## 38. The viewer opens the files a loop names, and no other
 
@@ -1148,3 +1148,65 @@ marked read and dropped, as `loopcaptain inbox` drops it. The round number is re
 and then written, with no lock in between, as for every writer of a loop's log: two sessions
 that share `--loop` and end a turn together can both write round N, so the page on goal sessions
 tells sessions that run side by side to keep a loop each.
+
+## 46. One address the board sends to, off until set; it sends and takes nothing back
+
+**Decision.** The board's config takes one optional section, `notify:`, with one address. While
+`serve` runs, a thread beside the server reads the loops through the same function the pages
+use (`views_as_shown`) and POSTs one message of plain text to that address when a loop asks,
+when a question ran out, and when a loop fails, goes quiet, reaches a cap, stops short or
+ends. Two body shapes cover the receivers: `text`, the message as the body, which a push
+service reads at a topic's address, and `json`, `{"text": ...}`, which the incoming webhooks of
+chat services read. `text: minimal` leaves out every word a loop wrote, `done: false` the
+message for an end. Without the section nothing is read, kept or sent. The section is read
+from the person's own config only (the one in their config folder, or the file
+`LOOPCAPTAIN_CONFIG` names): a `loopcaptain.local.yaml` lies in the folder the board starts in,
+and one shipped in a repository would otherwise choose where every loop's words go. The code
+is `board/notify.py`, standard library only.
+
+**Why.** A loop that waits for an answer waits in a browser tab nobody is looking at; the
+notification of the page reaches only a browser that is open. Reaching the person elsewhere
+needs something that leaves the machine, and the smallest such thing is one outgoing request
+to a place the person chose. It needs no account with this project, no listening port and no
+route into the board, so the threat model grows by one sentence: what the message holds, and
+that the address is a secret.
+
+What is news is decided once per thing, by a key kept as a digest in the state folder: a
+question by its id and the moment it was asked, so an answer sends nothing and a later asking
+sends again; a stall by its round, so a loop that wakes and goes quiet again is one message; an
+end by the moment it was written. What had happened before a loop was first seen is recorded
+and not sent, so a board that starts reports no old failure; an open question is sent, since
+it still waits. A hidden loop and one that stalled weeks ago send nothing, as they leave the
+first page's alarm (section 42). When a question ran out is the fold's word, so the time a
+loop stood paused does not count toward it (section 44) and a paused loop's question sends
+no such message. A send that fails waits and is tried again five times, then
+dropped and logged; a message is marked sent only when it arrived or was dropped.
+
+**Rejected.** A command to run for each message: the board runs one thing, the start command
+the person ticked (rule 5), and a hook command in the config would be a second, started by
+whatever a loop wrote into a question. An adapter per service with its own fields, limits and
+formatting: each is a dependency on somebody else's interface to keep, and two shapes reach
+the same receivers. A relay hosted by this project: it would see every question of every
+user and make the tool need an account. Following redirects: a POST that is redirected leaves
+the host the person named. Headers of one service (a title, a priority): they would make the
+plain shape one service's. The standard library's HTTP client for the request: its timeout
+counts for each read alone, so a receiver that sends a byte every few seconds holds a request
+for as long as it likes, and a second thread that waits beside it cannot end a read under
+way. The request is written to a socket instead and its answer read step by step, each step
+given what is left of 20 seconds, in the thread that sends.
+
+**What it costs.** The message is the same few lines everywhere, without a title field or
+buttons. A receiver that wants another shape needs a relay of the person's own. Every loop is
+read once more every 15 seconds while an address is set. The link in a message opens the
+board on this machine only, until the board is reachable from a phone (section 37). A thing
+that begins and ends between two reads is not seen, and what happened while the board was
+down is not sent afterwards. That includes a failure or an end whose message still waited
+for another try when the board stopped: which messages wait is kept in the process only, and
+the board that starts next takes every status it finds as old. An open question is sent by
+it, since it still waits. The request reads no proxy setting, and of the answer only the
+status line: a message counts as arrived once the receiver says so, whatever follows. The
+lookup of a host's name is the one step the 20 seconds cannot end: it takes as long as the
+system's resolver lets it. The record of what was sent is written after each message
+that arrived, so a board ended in the middle of a pass sends none of that pass again. Two
+boards over one state folder read the record before each pass and before each write, without
+a lock: where both look before either has written, both may send one message.

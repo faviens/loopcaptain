@@ -17,7 +17,8 @@ change.
 
 Try it without installing: `uvx loopcaptain demo`, then `uvx loopcaptain serve`.
 No telemetry and no account: the board reads files on this machine and sends
-nothing anywhere.
+nothing anywhere. The one exception is yours to set: an address under
+`notify:` in the board's config gets a message when a loop asks or stops short.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">

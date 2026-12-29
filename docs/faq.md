@@ -58,10 +58,14 @@ machine: `uv tool install loopcaptain`.
 
 ## Does anything leave my machine?
 
-No. The board listens on `127.0.0.1` only, loads nothing from another
-origin and sends nothing anywhere. It reads files in the repositories you
-tell it to watch and writes only the inbox lines you send. The
-[threat model](security.md) says what it reads, runs and writes.
+Not unless you say so. The board listens on `127.0.0.1` only, loads
+nothing from another origin and sends nothing anywhere, unless you set an
+address under `notify:` in its config: then it posts a short message
+there when a loop asks or stops short, and nothing else
+([Setup, section 6](setup.md#6-be-told-when-a-loop-needs-you)). It reads
+files in the repositories you tell it to watch and writes only the inbox
+lines you send. The [threat model](security.md) says what it reads, runs,
+writes and sends.
 
 ## How is this different from tracing and observability tools?
 
