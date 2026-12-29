@@ -1,4 +1,5 @@
-"""How each coding agent adds the Loopcaptain MCP server and runs a loop without a person at the keyboard.
+"""How each coding agent adds the Loopcaptain MCP server and runs a loop without a person at the keyboard,
+and how the agents with a Stop hook run `loopcaptain hook stop` at the end of every turn.
 
 One source for the command line (`loopcaptain mcp-config <agent>`), the board's Connect page and the
 "Works with every agent" page (`docs/agents.md`, written by `make docs-pages`). Each entry was taken from
@@ -8,6 +9,7 @@ that agent's own documentation on the date in CHECKED.
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +20,14 @@ SERVER = ("uv", "run", "--project", "{checkout}", "loopcaptain", "mcp")
 INSTALLED_SERVER = ("loopcaptain", "mcp")
 #: Other names a person types for an agent, and the key each means.
 ALIASES = {"claude": "claude-code"}
+#: The command an agent runs as its Stop hook, after `loopcaptain` or the checkout's way to it.
+HOOK = ("hook", "stop")
+#: What follows the hook's command in the settings: whatever the line does, the shell exits 0.
+SAFE_EXIT = " || exit 0"
+#: The agents whose Stop hook was read: Claude Code from its hooks reference, Codex from its source
+#: (`HookEventsToml` and `StopCommandInput`), both on the date in HOOKS_CHECKED.
+HOOK_AGENTS = {"claude-code": "Claude Code", "codex": "Codex CLI"}
+HOOKS_CHECKED = "2026-12-28"
 
 
 def checkout_of(folder: Path) -> str:
@@ -46,6 +56,38 @@ def mcp_servers_json(checkout: str, top: str = "mcpServers", stdio_type: bool = 
     if stdio_type:
         entry = {"type": "stdio", **entry}
     return json.dumps({top: {"loopcaptain": entry}}, indent=2)
+
+
+def hook_command(checkout: str) -> str:
+    """The Stop hook's command line: the installed command, or the one of a checkout.
+
+    Both agents hand the line to a shell: Codex runs `$SHELL -lc <command>`, and the commands in
+    Claude Code's hooks guide are shell text. So the line ends in `|| exit 0`: a command that is
+    not there, a release without `hook`, or a checkout that was moved exits with 127 or 2 before
+    any Python runs, and 2 from a Stop hook makes the agent go on at every turn end."""
+    return shlex.join([*server_argv(checkout)[:-1], *HOOK]) + SAFE_EXIT
+
+
+def hook_settings(key: str, checkout: str) -> str:
+    """The settings that make one agent run the hook at the end of every turn, with the file they go in.
+
+    Claude Code reads `hooks` from its settings files; Stop takes no matcher. Codex reads the same
+    events from the `hooks` table of its `config.toml`."""
+    key = ALIASES.get(key, key)
+    command = hook_command(checkout)
+    if key == "claude-code":
+        handler = {"type": "command", "command": command}
+        block = json.dumps({"hooks": {"Stop": [{"hooks": [handler]}]}}, indent=2)
+        return f"# .claude/settings.json in the repository, or ~/.claude/settings.json for every one\n{block}"
+    if key == "codex":
+        return (
+            "# ~/.codex/config.toml\n"
+            "[[hooks.Stop]]\n\n"
+            "[[hooks.Stop.hooks]]\n"
+            'type = "command"\n'
+            f"command = {json.dumps(command)}"
+        )
+    raise KeyError(f"no hook settings for {key!r}; one of {', '.join(HOOK_AGENTS)}")
 
 
 def agents(checkout: str) -> list[Agent]:
