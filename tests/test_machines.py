@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -10,41 +9,17 @@ from typing import Any
 
 import pytest
 
+from loopcaptain.board.copies import folder_of, heard_of
+from loopcaptain.board.discover import named_machines
 from loopcaptain.cli import main
 from loopcaptain.machines import sync
-from loopcaptain.machines.far_end import VERSION, answer
-from loopcaptain.machines.names import edit_machines, folder_of, named_machines
-from loopcaptain.machines.sync import heard_of, run_far, ssh_argv, turn
+from loopcaptain.machines.far_end import VERSION
+from loopcaptain.machines.names import edit_machines
+from loopcaptain.machines.sync import run_far, ssh_argv, turn
 from loopcaptain.protocol.store import StoreError
+from tests.conftest import Far
 
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
-
-
-@pytest.fixture
-def near(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """This machine: its own config, which names the machine `far`, and its own state folder."""
-    config = tmp_path / "near.yaml"
-    config.write_text("# the board of this machine\nmachines:\n  - far\n", encoding="utf-8")
-    monkeypatch.setenv("LOOPCAPTAIN_CONFIG", str(config))
-    monkeypatch.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "near-state"))
-    return config
-
-
-@pytest.fixture
-def far(scan: Path, tmp_path: Path, near: Path, monkeypatch: pytest.MonkeyPatch) -> Ask:
-    """The machine `far`, which watches the `scan` repository: asked in this process, with its
-    own config, state folder and keys, as `ssh` would reach it."""
-    config = tmp_path / "far.yaml"
-    config.write_text(f"repos:\n  - {scan}\n", encoding="utf-8")
-
-    def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
-        with monkeypatch.context() as there:
-            there.setenv("LOOPCAPTAIN_CONFIG", str(config))
-            there.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "far-state"))
-            there.setenv("LOOPCAPTAIN_INBOX_KEY", str(tmp_path / "far-keys" / "inbox.key"))
-            return dict(json.loads(json.dumps(answer(json.loads(json.dumps(request))))))
-
-    return ask
 
 
 def copy_of(loop: str = "scan", repo: str = "some-repo") -> Path:
@@ -99,16 +74,16 @@ def test_a_name_that_is_not_plain_is_refused_and_nothing_is_written(near: Path, 
     assert near.read_text(encoding="utf-8") == before
 
 
-def test_removing_a_machine_takes_it_out_and_keeps_its_copy_unless_told(near: Path, far: Ask) -> None:
-    turn("far", far)
+def test_removing_a_machine_takes_it_out_and_keeps_its_copy_unless_told(near: Path, far: Far) -> None:
+    turn("far", far.ask)
 
     assert edit_machines(remove="far") == [f"{near}: removed far from machines"]
     assert named_machines() == () and copy_of().is_dir()
     assert edit_machines(remove="far") == [f"far is not in {near}"]
 
 
-def test_the_command_adds_lists_and_forgets(near: Path, far: Ask, capsys: pytest.CaptureFixture[str]) -> None:
-    turn("far", far)
+def test_the_command_adds_lists_and_forgets(near: Path, far: Far, capsys: pytest.CaptureFixture[str]) -> None:
+    turn("far", far.ask)
 
     assert main(["machines", "add", "build-box"]) == 0
     assert main(["machines"]) == 0
@@ -121,8 +96,8 @@ def test_the_command_adds_lists_and_forgets(near: Path, far: Ask, capsys: pytest
 # ---- one turn ----
 
 
-def test_a_turn_copies_each_loop_of_the_machine(scan: Path, far: Ask) -> None:
-    heard = turn("far", far)
+def test_a_turn_copies_each_loop_of_the_machine(scan: Path, far: Far) -> None:
+    heard = turn("far", far.ask)
 
     for name in ("loop.json", "events.jsonl"):
         assert (copy_of() / name).read_bytes() == there(scan, name).read_bytes()
@@ -132,14 +107,14 @@ def test_a_turn_copies_each_loop_of_the_machine(scan: Path, far: Ask) -> None:
     assert kept.loop("some-repo", "scan")["path"] == str(scan)
 
 
-def test_a_later_turn_asks_only_for_what_the_log_gained(scan: Path, far: Ask) -> None:
-    turn("far", far)
+def test_a_later_turn_asks_only_for_what_the_log_gained(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
     with there(scan, "events.jsonl").open("a", encoding="utf-8") as log:
         log.write('{"ts": "2026-01-01T00:00:00Z", "event": "round_started", "round": 3}\n')
     replies = []
 
     def recorded(name: str, request: dict[str, Any]) -> dict[str, Any]:
-        replies.append(far(name, request))
+        replies.append(far.ask(name, request))
         return replies[-1]
 
     turn("far", recorded)
@@ -148,27 +123,27 @@ def test_a_later_turn_asks_only_for_what_the_log_gained(scan: Path, far: Ask) ->
     assert (copy_of() / "events.jsonl").read_bytes() == there(scan, "events.jsonl").read_bytes()
 
 
-def test_a_log_written_anew_on_the_machine_replaces_the_copy(scan: Path, far: Ask) -> None:
-    turn("far", far)
+def test_a_log_written_anew_on_the_machine_replaces_the_copy(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
     log = there(scan, "events.jsonl")
     log.write_text(log.read_text(encoding="utf-8").replace("First pass.", "Another."), encoding="utf-8")
 
-    turn("far", far)
+    turn("far", far.ask)
 
     assert (copy_of() / "events.jsonl").read_bytes() == log.read_bytes()
 
 
-def test_a_loop_that_is_gone_on_the_machine_leaves_the_copy(scan: Path, far: Ask) -> None:
-    turn("far", far)
+def test_a_loop_that_is_gone_on_the_machine_leaves_the_copy(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
     there(scan, "loop.json").unlink()
 
-    turn("far", far)
+    turn("far", far.ask)
 
     assert not (folder_of("far") / "repos" / "some-repo").exists()
 
 
-def test_a_machine_that_does_not_answer_keeps_its_copy_and_says_why(scan: Path, far: Ask) -> None:
-    first = turn("far", far).heard
+def test_a_machine_that_does_not_answer_keeps_its_copy_and_says_why(scan: Path, far: Far) -> None:
+    first = turn("far", far.ask).heard
 
     def silent(name: str, request: dict[str, Any]) -> dict[str, Any]:
         raise StoreError("did not answer within 60 seconds")
@@ -288,14 +263,14 @@ def test_a_refusal_with_exit_code_1_is_still_the_reply() -> None:
 
 
 def test_one_machine_that_fails_does_not_stop_the_others(
-    near: Path, far: Ask, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    near: Path, far: Far, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     near.write_text("machines:\n  - broken\n  - far\n", encoding="utf-8")
 
     def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
         if name == "broken":
             raise StoreError("Connection refused")
-        return far(name, request)
+        return far.ask(name, request)
 
     monkeypatch.setattr(sync, "over_ssh", ask)
 

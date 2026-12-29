@@ -21,6 +21,7 @@ from loopcaptain import hook
 from loopcaptain.agents import HOOK_AGENTS, agent, agents, checkout_of, hook_settings, markdown
 from loopcaptain.board import notify
 from loopcaptain.board.access import HOST
+from loopcaptain.board.copies import Heard, folder_of, heard_of
 from loopcaptain.board.discover import (
     CONFIG_ENV,
     Config,
@@ -32,6 +33,7 @@ from loopcaptain.board.discover import (
     find_repos,
     load_all,
     load_config,
+    named_machines,
     own_config,
     put_aside,
     survey,
@@ -39,8 +41,7 @@ from loopcaptain.board.discover import (
 from loopcaptain.board.filters import ago, tokens
 from loopcaptain.board.overview import GROUPS, group_of, toward
 from loopcaptain.machines import sync
-from loopcaptain.machines.names import edit_machines, folder_of, named_machines
-from loopcaptain.machines.sync import Heard
+from loopcaptain.machines.names import edit_machines
 from loopcaptain.protocol import spec_text, store
 from loopcaptain.protocol.doctor import examine
 from loopcaptain.protocol.models import EVENT_NAMES, FOLDER, AnyEvent, InboxEntry, Manifest, now
@@ -836,7 +837,7 @@ def run_machines(args: argparse.Namespace) -> int:
         return 0
     if args.action is None:
         names = named_machines()
-        say([heard_line(name, sync.heard_of(name)) for name in names] or [NO_MACHINE])
+        say([heard_line(name, heard_of(name)) for name in names] or [NO_MACHINE])
         return 0
     if not named_machines():
         sys.stderr.write(f"loopcaptain: {NO_MACHINE}\n")

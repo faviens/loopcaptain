@@ -36,6 +36,7 @@ from loopcaptain.agents import agents, checkout_of
 from loopcaptain.board.access import COOKIE_NAME, ENTER_PATH, HOST, Session, is_open, local_path
 from loopcaptain.board.answer import IDLE_SESSION, MAX_REPLY_CHARS, STOPPABLE, send_reply, send_stop
 from loopcaptain.board.command import files_mark, named_files, read_command
+from loopcaptain.board.copies import Heard, heard_of
 from loopcaptain.board.discover import (
     Config,
     LoopView,
@@ -132,6 +133,10 @@ NextHandler = Callable[[Request], Awaitable[Response]]
 STALE_FORM_TEXT = (
     "Nothing was sent: that page was drawn before the board last started. This one is fresh; send again."
 )
+
+
+#: What the first page's address says for "the loops of this machine": no machine has this name.
+THIS_MACHINE = "."
 
 
 class StaleForm(Exception):
@@ -333,7 +338,9 @@ def create_app(
         hidden = hashlib.sha256("\0".join(sorted(str(entry) for entry in cfg.hidden)).encode()).hexdigest()[
             :8
         ]
-        return "|".join([*states, hidden])
+        # A machine that goes quiet changes no file: its turn from heard to quiet is part of it.
+        quiet = ",".join(f"{name}:{heard.error}" for name, heard in quiet_machines(cfg))
+        return "|".join([*states, hidden, *([quiet] if cfg.machines else [])])
 
     def seal(note: str, error: str) -> str:
         """A mark only this server process can make, so a crafted link cannot put words on a page."""
@@ -369,6 +376,7 @@ def create_app(
         status: Annotated[list[str] | None, Query()] = None,
         finished: str = "",
         show: str = "",
+        machine: str = "",
     ) -> Response:
         try:
             cfg = config()
@@ -389,8 +397,11 @@ def create_app(
         # joined by commas, so Filter keeps them; an unknown one is dropped.
         asked = {part for value in status or () for part in value.split(",")}
         statuses = frozenset(asked) & frozenset(STATUS_ORDER)
-        shown, hidden = filter_views(views, q, statuses, show_finished=finished == "1")
-        found, _ = filter_views(views, q, frozenset(), show_finished=True)
+        # One machine's loops, or this machine's: the table is narrowed, the figures count them all.
+        picked = machine if machine in (THIS_MACHINE, *cfg.machines) else ""
+        listed = [view for view in views if not picked or (view.repo.machine or THIS_MACHINE) == picked]
+        shown, hidden = filter_views(listed, q, statuses, show_finished=finished == "1")
+        found, _ = filter_views(listed, q, frozenset(), show_finished=True)
         groups: Counter[str] = Counter(group_of(view) for view in found)
         group = show if show in GROUPS else ""
         if group:  # one group, finished or not, whatever else the address says
@@ -411,7 +422,10 @@ def create_app(
                 "together": [name for name in STATUS_ORDER if name in statuses] if len(statuses) > 1 else [],
                 "finished": finished == "1",
                 "group": group,
+                "machine": picked,
             },
+            "this_machine": THIS_MACHINE,
+            "quiet": quiet_machines(cfg),
             "statuses": STATUS_ORDER,
             "prompts": prompts(),
             "tab": tab if tab in OVERVIEW_TABS else "loops",
@@ -766,6 +780,13 @@ def create_app(
         return PlainTextResponse(spec_text(), media_type="text/markdown; charset=utf-8")
 
     return app
+
+
+def quiet_machines(config: Config) -> list[tuple[str, Heard]]:
+    """The named machines that were not heard from lately, or whose last turn failed, each with
+    what is known of it: their loops are shown as they last stood, and the page says so."""
+    known = ((name, heard_of(name)) for name in config.machines)
+    return [(name, heard) for name, heard in known if heard.quiet() or heard.error]
 
 
 def runs_elsewhere(view: LoopView, steer: Runner) -> bool:

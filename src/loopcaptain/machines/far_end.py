@@ -12,7 +12,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from loopcaptain.board.discover import Repo, find_repos, load_config, loops_of, reason
+from loopcaptain.board.discover import Repo, find_repos, git_branch, load_config, loops_of, reason
 from loopcaptain.board.steer import Runner
 from loopcaptain.protocol import store
 from loopcaptain.protocol.models import EVENTS_FILE, INBOX_FILE, MANIFEST_FILE, now
@@ -71,6 +71,7 @@ def loop_reply(repo: Repo, loop_id: str, held: object, runner: Runner) -> dict[s
         return {
             "id": loop_id,
             "path": str(repo.path),
+            "branch": git_branch(repo.path),
             "manifest": store.read_bounded(folder / MANIFEST_FILE, store.MAX_MANIFEST_BYTES),
             "events": tail(text_of(repo, loop_id, EVENTS_FILE), held),
             "inbox": text_of(repo, loop_id, INBOX_FILE),

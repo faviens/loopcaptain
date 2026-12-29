@@ -1,0 +1,239 @@
+"""The board over the copies: loops of other machines beside the local ones, and what stays local."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from loopcaptain.board.access import HOST
+from loopcaptain.board.app import create_app
+from loopcaptain.board.copies import folder_of
+from loopcaptain.board.discover import find_repos, load_config, load_loop
+from loopcaptain.board.steer import Runner
+from loopcaptain.machines.sync import turn
+from loopcaptain.protocol import store
+from loopcaptain.protocol.models import now
+from loopcaptain.protocol.signing import board_keys, loop_key_file
+from loopcaptain.protocol.store import StoreError
+from tests.conftest import Far
+
+COPY = "far.some-repo"
+
+
+def let_in(client: TestClient) -> TestClient:
+    session = client.app.state.session  # type: ignore[attr-defined]
+    client.cookies.set(session.cookie_name, session.issue() or "")
+    return client
+
+
+@pytest.fixture
+def board(far: Far, tmp_path: Path) -> TestClient:
+    """A board on this machine after one turn of the sync with `far`."""
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    return let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=False))
+
+
+def copy_repo() -> Path:
+    return folder_of("far") / "repos" / "some-repo"
+
+
+def rewrite_heard(change: dict[str, object]) -> None:
+    path = folder_of("far") / "machine.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+
+
+def far_repo(far: Far) -> Path:
+    return far.root / "some-repo"
+
+
+# ---- which repositories are shown ----
+
+
+def test_the_config_as_loaded_names_the_machines(near: Path) -> None:
+    assert load_config().machines == ("far",)
+
+
+def test_a_copy_is_a_repository_of_its_machine(far: Far) -> None:
+    turn("far", far.ask)
+
+    (repo,) = find_repos(load_config())
+
+    assert (repo.key, repo.machine, repo.path) == (COPY, "far", copy_repo())
+
+
+def test_two_machines_and_this_one_each_show_a_repository_of_the_same_name(
+    far: Far, near: Path, scan: Path
+) -> None:
+    near.write_text(f"machines:\n  - far\n  - other\nrepos:\n  - {scan}\n", encoding="utf-8")
+    turn("far", far.ask)
+    turn("other", far.ask)
+
+    found = {repo.key: repo.machine for repo in find_repos(load_config())}
+
+    assert found == {"some-repo": "", "far.some-repo": "far", "other.some-repo": "other"}
+
+
+def test_a_machine_that_is_no_longer_named_is_no_longer_shown(far: Far, near: Path) -> None:
+    turn("far", far.ask)
+    near.write_text("machines: []\n", encoding="utf-8")
+
+    assert find_repos(load_config()) == []
+
+
+# ---- who judges a line ----
+
+
+def copy_view(far: Far) -> object:
+    turn("far", far.ask)
+    (repo,) = find_repos(load_config())
+    return load_loop(repo, "scan").state
+
+
+def test_a_stop_the_machines_own_board_signed_counts_on_this_board(far: Far) -> None:
+    board_keys()  # this machine has a secret of its own, which did not sign the line
+    with far.there():
+        store.append_inbox(far_repo(far), "scan", "stop", keys=board_keys())
+
+    state = copy_view(far)
+
+    assert state.stop_requested  # type: ignore[attr-defined]
+
+
+def test_a_stop_nobody_signed_on_the_machine_does_not_count_here(far: Far) -> None:
+    with far.there():
+        board_keys()
+        store.append_inbox(far_repo(far), "scan", "stop")
+
+    state = copy_view(far)
+
+    assert not state.stop_requested  # type: ignore[attr-defined]
+
+
+def test_no_key_is_handed_out_for_a_copy(far: Far) -> None:
+    board_keys()
+
+    copy_view(far)
+
+    assert not loop_key_file(copy_repo() / ".loops" / "scan").exists()
+
+
+# ---- what runs where ----
+
+
+def test_the_process_of_a_copy_is_the_one_its_machine_reports(far: Far, tmp_path: Path) -> None:
+    turn("far", far.ask)
+    (repo,) = find_repos(load_config())
+    runner = Runner(tmp_path / "near-state")
+    assert runner.process(repo, "scan") is None
+    process = {"pid": 4242, "command": "run", "started": now().isoformat(), "alive": True, "confirmed": True}
+    rewrite_heard({"loops": {"some-repo/scan": {"path": "/srv/some-repo", "process": process}}})
+
+    found = runner.process(repo, "scan")
+
+    assert found is not None and (found.pid, found.command, found.alive) == (4242, "run", True)
+
+
+def declare_start(far: Far, command: str) -> None:
+    manifest = far_repo(far) / ".loops" / "scan" / "loop.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**data, "commands": {"start": command}}), encoding="utf-8")
+
+
+def test_the_runner_starts_and_ends_nothing_for_a_copy(far: Far, tmp_path: Path) -> None:
+    declare_start(far, "touch started-here")
+    turn("far", far.ask)
+    (repo,) = find_repos(load_config())
+    runner = Runner(tmp_path / "near-state")
+    manifest = store.read_manifest(repo.path, "scan")
+
+    with pytest.raises(StoreError, match="runs on far"):
+        runner.start(repo, manifest)
+    with pytest.raises(StoreError, match="runs on far"):
+        runner.kill(repo, "scan")
+
+    assert not (repo.path / "started-here").exists() and not (far_repo(far) / "started-here").exists()
+    assert not list((tmp_path / "near-state").glob("*.json"))
+
+
+# ---- the pages ----
+
+
+def test_the_first_page_names_the_machine_of_a_loop(board: TestClient) -> None:
+    page = board.get("/").text
+
+    assert f'href="http://{HOST}/loop/{COPY}/scan"' in page
+    assert '<span class="machine"' in page and ">far</span>" in page
+
+
+def test_a_board_without_machines_shows_no_machine(scan: Path, tmp_path: Path, near: Path) -> None:
+    near.write_text(f"repos:\n  - {scan}\n", encoding="utf-8")
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    page = let_in(TestClient(app, base_url=f"http://{HOST}")).get("/").text
+
+    assert 'class="machine"' not in page and "Show machines" not in page and "Not heard from" not in page
+
+
+def test_the_first_page_can_be_narrowed_to_one_machine(board: TestClient, near: Path, scan: Path) -> None:
+    near.write_text(f"machines:\n  - far\nrepos:\n  - {scan}\n", encoding="utf-8")
+
+    everywhere, there, here = (board.get(f"/{query}").text for query in ("", "?machine=far", "?machine=."))
+
+    local, copy = "/loop/some-repo/scan", f"/loop/{COPY}/scan"
+    assert local in everywhere and copy in everywhere
+    assert local not in there and copy in there
+    assert local in here and copy not in here
+    assert 'aria-label="Show machines"' in everywhere and ">this machine</a>" in everywhere
+
+
+def test_a_machine_heard_from_just_now_is_not_named_as_quiet(board: TestClient) -> None:
+    assert "Not heard from lately" not in board.get("/").text
+
+
+def test_a_machine_that_went_quiet_is_named_with_its_last_answer_and_the_reason(board: TestClient) -> None:
+    rewrite_heard({"heard": (now() - timedelta(minutes=5)).isoformat(), "error": "Connection refused"})
+
+    page = board.get("/").text
+
+    assert "Not heard from lately" in page and "last answered 5 min ago" in page
+    assert "Connection refused" in page and "loopcaptain machines sync" in page
+    assert f"/loop/{COPY}/scan" in page  # its loops stay shown as they last stood
+
+
+def test_a_named_machine_that_never_answered_is_named(near: Path, tmp_path: Path) -> None:
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+
+    page = let_in(TestClient(app, base_url=f"http://{HOST}")).get("/").text
+
+    assert "Not heard from lately" in page and "never answered" in page
+
+
+def test_an_open_first_page_reloads_when_a_machine_goes_quiet(board: TestClient) -> None:
+    before = board.get("/pulse").text
+    rewrite_heard({"heard": (now() - timedelta(minutes=5)).isoformat()})
+
+    assert board.get("/pulse").text != before
+
+
+def test_a_loops_page_says_which_machine_it_runs_on(board: TestClient) -> None:
+    page = board.get(f"/loop/{COPY}/scan")
+
+    assert page.status_code == 200
+    assert "on <code>far</code>" in page.text and "Market scan" in page.text
+
+
+def test_start_on_a_loops_page_runs_nothing_on_this_machine(far: Far, tmp_path: Path) -> None:
+    declare_start(far, "touch started-here")
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=False))
+    form = {"token": app.state.token, "command": "touch started-here", "confirm": "yes", "files": ""}
+
+    sent = client.post(f"/loop/{COPY}/scan/start", data=form)
+
+    assert sent.status_code == 303
+    assert not (copy_repo() / "started-here").exists() and not (far_repo(far) / "started-here").exists()

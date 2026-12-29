@@ -19,12 +19,11 @@
 
 ## 3. The board shows the copies
 
-- [ ] 3.1 `find_repos` includes each named machine's copies with `Repo.machine`; verify two machines with a repository of the same name get two addresses
-- [ ] 3.2 A copy's untrusted ids and liveness come from `machine.json`; verify a line signed on the machine counts and a forged one does not
-- [ ] 3.3 `Runner.start` and `Runner.kill` refuse a copy; verify no process starts whatever the route sends
-- [ ] 3.4 The first page and a loop's page name the machine, the first page can be narrowed to one, and a machine not heard from for 60 seconds is named with its last answer; verify through the app and by looking at the page
-- [ ] 3.5 `SECURITY.md`, `docs/ARCHITECTURE.md`, `README.md` and `AGENTS.md` §A say what is copied and what `sync` contacts; verify the docs tests pass
-- [ ] 3.6 Run `make check` and `make specs`; all exit 0
+- [x] 3.1 `find_repos` includes each named machine's copies with `Repo.machine`; verify two machines with a repository of the same name get two addresses
+- [x] 3.2 A copy's untrusted ids and liveness come from `machine.json`; verify a line signed on the machine counts and a forged one does not
+- [x] 3.3 `Runner.start` and `Runner.kill` refuse a copy; verify no process starts whatever the route sends
+- [x] 3.4 The first page and a loop's page name the machine, the first page can be narrowed to one, and a machine not heard from for 60 seconds is named with its last answer; verify through the app and by looking at the page
+- [x] 3.5 Run `make check` and `make specs`; all exit 0
 
 ## 4. Steering reaches the machine
 
@@ -38,7 +37,8 @@
 
 - [ ] 5.1 The far end takes `start` and `end` through its own `Runner`, and refuses a command text that differs from its `loop.json`; verify with the example loop's command and with a changed one
 - [ ] 5.2 Start and End for a copy write a request the sync carries, and the page shows the result; verify through the app that no local process starts
-- [ ] 5.3 Run `make check` and `make specs`; all exit 0
+- [ ] 5.3 `SECURITY.md`, `docs/ARCHITECTURE.md`, `README.md` and `AGENTS.md` §A say what is copied, what `sync` contacts and where a start runs, once reading, steering and starting are all there to describe; verify the docs tests pass
+- [ ] 5.4 Run `make check` and `make specs`; all exit 0
 
 ## 6. The files a loop names
 

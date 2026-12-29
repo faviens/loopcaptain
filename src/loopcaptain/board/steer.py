@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from loopcaptain.board.command import named_files, read_command
+from loopcaptain.board.copies import heard_of
 from loopcaptain.board.discover import (
     Config,
     LoopView,
@@ -206,6 +207,30 @@ class Process:
     confirmed: bool = True
 
 
+def elsewhere(repo: Repo) -> str:
+    """Why nothing is started or ended here for a copy: what `path` holds is another machine's
+    loop, and its command belongs to that machine."""
+    return f"this loop runs on {repo.machine}; nothing of it is started or ended on this machine"
+
+
+def process_there(repo: Repo, loop_id: str) -> Process | None:
+    """The process a loop's own machine last reported for it; None where it reported none."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("process")
+    try:
+        if not isinstance(told, dict):
+            return None
+        return Process(
+            int(told["pid"]),
+            str(told["command"]),
+            datetime.fromisoformat(str(told["started"])),
+            told.get("alive") is True,
+            confirmed=told.get("confirmed") is True,
+        )
+    except (KeyError, ValueError, TypeError) as error:
+        log.warning("unreadable process of %s on %s: %s", loop_id, repo.machine, error)
+        return None
+
+
 class Runner:
     """Starts loops and remembers them: in memory while the board runs, in a small file across restarts."""
 
@@ -270,7 +295,10 @@ class Runner:
         return sorted(name for name in before.keys() | today.keys() if before.get(name) != today.get(name))
 
     def process(self, repo: Repo, loop_id: str) -> Process | None:
-        """The process the board last started for this loop, and whether it still runs."""
+        """The process the board last started for this loop, and whether it still runs. For a
+        loop on another machine, the one that machine last reported."""
+        if repo.machine:
+            return process_there(repo, loop_id)
         try:
             record = json.loads(self.record_path(repo, loop_id).read_text(encoding="utf-8"))
             pid, command = int(record["pid"]), str(record["command"])
@@ -309,6 +337,8 @@ class Runner:
         return True
 
     def start(self, repo: Repo, manifest: Manifest) -> Process:
+        if repo.machine:
+            raise StoreError(elsewhere(repo))
         declared = read_command(manifest.commands.get("start", ""))
         if declared.problem:
             raise StoreError(declared.problem)
@@ -371,6 +401,8 @@ class Runner:
         """End the process the board started, and its children, now. The polite way is an inbox `stop`.
 
         False when no process group of that pid was left to signal: it had ended on its own."""
+        if repo.machine:
+            raise StoreError(elsewhere(repo))
         current = self.process(repo, loop_id)
         if not current or not current.alive:
             raise StoreError("nothing the board started is running")

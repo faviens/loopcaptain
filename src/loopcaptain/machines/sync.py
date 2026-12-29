@@ -18,15 +18,13 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from loopcaptain.board.copies import HEARD_FILE, Heard, folder_of, heard_of, repos_of
 from loopcaptain.board.discover import safe_key
 from loopcaptain.board.steer import private_folder, write_private
 from loopcaptain.machines.far_end import VERSION
-from loopcaptain.machines.names import folder_of, repos_of
 from loopcaptain.protocol.models import EVENTS_FILE, FOLDER, INBOX_FILE, MANIFEST_FILE, is_slug, now
 from loopcaptain.protocol.store import StoreError
 
@@ -36,7 +34,6 @@ log = logging.getLogger("loopcaptain.sync")
 #: not answer.
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 
-HEARD_FILE = "machine.json"
 #: `ssh` never asks for a password or a passphrase, and gives up on a host that does not answer.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 #: What runs on the machine, the same for every machine and every request. `uv tool install`
@@ -49,47 +46,6 @@ SSH_FAILED = 255
 NOT_FOUND = 127
 SAID_CHARS = 300
 PRIVATE_MODE = 0o600
-
-
-@dataclass(frozen=True)
-class Heard:
-    """What is known of a machine: when it last answered, why it did not, and per loop
-    (`<repository key>/<loop id>`) what only the machine knows."""
-
-    heard: datetime | None = None
-    error: str = ""
-    left_out: tuple[str, ...] = ()
-    loops_known: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
-
-    @property
-    def loops(self) -> int:
-        return len(self.loops_known)
-
-    def loop(self, key: str, loop_id: str) -> Mapping[str, Any]:
-        return self.loops_known.get(f"{key}/{loop_id}", {})
-
-
-def heard_of(name: str) -> Heard:
-    """What the last turns kept of a machine; an empty answer where there is none to read."""
-    try:
-        kept = json.loads((folder_of(name) / HEARD_FILE).read_text(encoding="utf-8"))
-        heard = kept.get("heard")
-        loops = kept.get("loops")
-        return Heard(
-            heard=datetime.fromisoformat(heard) if isinstance(heard, str) else None,
-            error=str(kept.get("error") or ""),
-            left_out=tuple(str(item) for item in kept.get("left_out") or ()),
-            loops_known={
-                str(key): value
-                for key, value in (loops if isinstance(loops, dict) else {}).items()
-                if isinstance(value, dict)
-            },
-        )
-    except FileNotFoundError:
-        return Heard()
-    except (OSError, ValueError, AttributeError, TypeError) as error:
-        log.warning("unreadable %s of %s: %s", HEARD_FILE, name, error)
-        return Heard()
 
 
 def keep(name: str, heard: Heard) -> Heard:
@@ -135,6 +91,7 @@ def turn(name: str, ask: Ask) -> Heard:
                 continue
             known[f"{key}/{loop_id}"] = {
                 "path": str(loop.get("path") or ""),
+                "branch": str(loop.get("branch") or "")[:SAID_CHARS],
                 "untrusted": loop.get("untrusted") if isinstance(loop.get("untrusted"), list) else None,
                 "process": loop.get("process") if isinstance(loop.get("process"), dict) else None,
                 "error": problem,
