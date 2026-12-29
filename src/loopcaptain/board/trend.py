@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
+from loopcaptain.board.filters import tokens
 from loopcaptain.protocol.state import LoopState
 
 WIDTH = 320
@@ -233,7 +234,7 @@ class CapBar:
 
 
 def caps_of(state: LoopState) -> list[CapBar]:
-    """Rounds, this start's rounds, runtime and cost against the loop's own caps, for those it declares."""
+    """Rounds, this start's rounds, runtime, cost and tokens against the caps the loop declares."""
     manifest = state.manifest
     bars = []
     if manifest.round_cap:
@@ -256,6 +257,11 @@ def caps_of(state: LoopState) -> list[CapBar]:
         share = state.cost_usd / manifest.cost_cap_usd
         bars.append(
             CapBar("cost", f"${state.cost_usd:,.2f}", f"${manifest.cost_cap_usd:,.2f}", min(1.0, share))
+        )
+    if manifest.token_cap:
+        share = state.tokens / manifest.token_cap
+        bars.append(
+            CapBar("tokens", tokens(state.tokens) or "0", tokens(manifest.token_cap), min(1.0, share))
         )
     return bars
 

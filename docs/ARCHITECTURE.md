@@ -146,9 +146,18 @@ offers it only for a process it started itself.
 
 **Decision.** A step has an id, a kind, and free-text `backend` and
 `model`; order comes from the list, `after` where a step does not follow
-the one before. Caps (`round_cap`, `runtime_cap_minutes`, `cost_cap_usd`)
-are the loop's own; the board shows them and marks an idle loop that
-reached one as capped. `standard/templates/` holds three manifests to
+the one before. Caps (`round_cap`, `runtime_cap_minutes`, `cost_cap_usd`,
+`token_cap`) are the loop's own; a token cap counts every token a cost
+names, cache reads and writes included, as the board's token sum does; the board shows them and marks an idle loop that
+reached one as capped. A loop that stops at its token cap gives `stop_reason` `cost_cap` and
+names the token cap in `summary`. A `token_cap` reason of its own was left out: `stop_reason`
+is a closed list, so a board of an earlier release would refuse the whole `round_finished`
+line, show the round as running and then as stalled, where the standard promises that an older
+reader only ignores what is new. An optional field such as `token_cap` in `loop.json` is
+ignored by it, and the loop then reads as capped there through `cost_cap`. A `token_cap` that is
+no whole number of at least 1 is read as no cap, with a warning from `validate`: a loop may
+have used the name for a field of its own before the standard took it, and its `loop.json`
+has to stay readable. `standard/templates/` holds three manifests to
 copy.
 
 **Why.** The board must work with any runner and any agent. `after` draws
@@ -1011,3 +1020,131 @@ Hiding by age alone: a loop that waits for an answer for three weeks still waits
 
 **What it costs.** A hidden loop that asks a question is not seen until someone opens the hidden
 chip. A repository moved to another folder loses its hidden entries, as it loses its keys.
+
+## 43. The tool is a protocol and a board; it ships no loop runner and no session list
+
+**Decision.** Loopcaptain stays the open file protocol and the local board that reads it. It
+ships no runner that drives rounds of its own, and the board lists loops, not every agent
+session on the machine. A loop is reached where it already runs: by the helper, by the MCP
+server, or by an adapter that writes the protocol's files for a runner or an agent somebody
+else maintains.
+
+**Why.** The board runs one declared command and nothing else (rule 5), and a loop connects
+without this repository (rule 2); both are what a reader can check in an afternoon before
+trusting the tool with their repositories. A runner of its own ends the first, and loop runners
+exist in number already. The session list is what the agent products ship themselves.
+
+**Rejected.** A reference runner: the example loop already shows a whole loop in one file,
+without a second product to keep. A board for every agent session: a session has no rounds, no
+gate and no question to answer through a file, so the protocol would carry nothing for it.
+
+**What it costs.** A person without a loop has nothing to put on the board but the example;
+adapters have to close that gap, one runner at a time.
+
+## 44. A pause is two more kinds of inbox line, and `paused` is folded from what the loop took
+
+**Decision.** The inbox has four kinds: `reply`, `stop`, `pause` and `resume`. The board's Pause
+and Resume buttons each append one signed line, by the same route as Stop (`loop_pause` and
+`loop_resume` in `board/app.py`). A loop is `paused` when the last `pause` or `resume` it took
+with `inbox_read` is a pause the board signed, and it has written no `round_started`,
+`step_started` or `loop_started` since (`fold` in `protocol/state.py`), and it shows life: its
+last line is at most `STALE_AFTER` old, or the `next_at` of its last heartbeat has not passed by
+more than that, or the board started its process and that is alive. `paused` then stands in for
+`new`, `running`, `sleeping`, `stalled`, `waiting` and `idle`, and it does not count as needing
+a look. A paused loop that is silent for longer reads as it would without the pause: stalled in
+a round, idle between two. A loop that ends while a pause is the last thing it took writes
+`loop_stopped`, and a loop that ended is never paused. A pause that was sent and not taken leaves the status
+as it is; the page says that it waits to be taken, and a Resume sent then takes it back. Pause
+is offered where a loop is under way, and for an idle loop only while it shows life by the same
+measure (`can_pause` in `board/app.py`): an agent session its Stop hook reports is idle while a
+turn runs, and an idle loop that is silent has nothing that would take the pause before its
+next start. The
+helper is unchanged: `inbox()` hands out every kind. `standard/LOOPS.md` prints the few lines
+a loop adds to wait, with a heartbeat at once and every ten minutes, and the example loop waits
+between rounds and where it asks. The `timeout_s` of a blocking question does not run while the
+loop is paused: `fold` leaves out the time between the `inbox_read` that took a pause and the
+line that ended it (`stood` and `held` of `OpenQuestion`), as the example loop stops counting
+its wait while it is held, so a question the loop still waits with stays on the board.
+
+**Why.** The board could only stop a loop. A loop stopped to wait for a usage limit, or for the
+person to look at something, lost its place: its process ended, and the next start began a new
+round. Left running and silent instead, it read as stalled after 45 minutes and joined the
+loops that need a look, though the person had asked for exactly that silence.
+
+**Rejected.** A `paused` event the loop writes: the status would then need the loop to know the
+new vocabulary, and a pause could never show as sent and not taken. Pausing the process from
+the board with a signal: the board runs one command and ends it (rule 5), most loops are not
+started by the board, and a step cut off by a signal mid-write is worse than one that finishes.
+A pause as a `reply` with a magic text: a loop would have to parse the person's words. Counting
+a taken pause as held until a resume and nothing else: a loop pasted from an earlier text takes
+every inbox line and acts on those it knows, so it would run on and read as paused for good;
+its next round or step ends the pause instead, and the page shows that the pause was not
+honoured. Holding `done`, `failed`, `stopped` and `capped` loops as paused: those say more.
+Holding a pause however long the loop is silent: a loop that took a pause in its last read and
+ended without `loop_stopped`, or died while it stood still, then read as paused for good, and a
+Resume was written that nothing would ever read. The lines are the only sign of life a board
+has for a loop it did not start, so a pause is held on the same evidence as a round under way.
+
+**What it costs.** A loop that ignores a pause shows as paused from the moment it takes the
+line until its next `round_started` or `step_started`, which for a loop that reports only
+`step_finished` is the rest of its round. A loop has to write a heartbeat while it stands
+still, or it reads as stalled or idle after 45 minutes of a pause it honours; a loop that died
+or ended without saying so reads as paused for up to those 45 minutes. A board of an earlier release reads a `pause` or `resume` line as one it
+cannot read and lists it as a problem. `loopcaptain doctor` checks a stop only.
+
+## 45. An agent session reports through its Stop hook; the hook is a command on the loop's side
+
+**Decision.** `loopcaptain hook stop` (`src/loopcaptain/hook.py`) is the first adapter: a command
+a coding agent runs as its Stop hook, at the end of every turn, with the hook's JSON on standard
+input. It writes `loop.json` on the first turn and one round per turn into the repository the
+session was started in (the folder holding `.git` at or above the project folder the agent
+names in the hook's environment, `CLAUDE_PROJECT_DIR`, else at or above the hook's `cwd`, which
+follows a session that changes folder), under the loop
+`session-<session id>` unless `--loop` names one. It takes the loop's inbox the way
+`loopcaptain inbox` does and answers the agent in the hook's words: entries the board signed are
+printed as `{"decision": "block", "reason": ...}`, which makes the agent go on with them, and a
+signed stop as `{"continue": false, "stopReason": ...}`, which ends the turn, with the round
+written as `stopped` by `person`. It reads only fields that Claude Code and Codex both send, so
+one command serves both, and `loopcaptain hook-config <agent>` prints the settings for each
+(`hook_settings` in `agents.py`). A signed pause ends the turn with the same answer as a stop,
+since a block would make the agent carry on; its round is written as `continue`, so the fold of
+section 44 shows the loop as paused. A `pause` or `resume` without text is never handed to the
+agent, and of several the last decides. Nothing wakes an idle session: a paused one goes on
+with the person's next message to it. It always exits 0 and prints nothing on a fault. The answer is
+made before the entries are marked read and printed once they are, whatever is written after:
+an entry that is shown as taken has reached the agent, or the person with a stop, and one that
+could not be marked read is not handed on and waits for the next turn. A note that comes with a
+pause is not marked read: it is shown to the person with the pause, stays unread on the board
+while the session stands still, and is handed to the agent on the turn that goes on.
+
+**Why.** A goal session has no script to call `emit` from and no reason to call an MCP tool at
+every turn: the helper and the MCP server both need the loop to cooperate. The Stop hook is the
+one place both agents call without being asked, it carries the session id and the last message,
+and its answer is the one way to put text in front of an agent that is about to stop. Exit code 2
+from a Stop hook makes the agent go on with standard error as its instruction, so a mistyped
+flag or a folder that cannot be written would otherwise hold a session open with an error
+message as its prompt; `main` therefore turns the argument parser's exit into 0 for this command.
+The same exit code can come before any Python runs: from a shell that does not find the
+command, from an installed release without `hook`, from `uv run --project` on a checkout that
+was moved. Both agents hand the hook's line to a shell (Codex runs `$SHELL -lc <command>` in
+`codex-rs/hooks/src/engine/command_runner.rs`; the commands in Claude Code's hooks guide are
+shell text), so the printed line ends in `|| exit 0` and its arguments are quoted for a shell.
+
+**Rejected.** Asking the agent to stop through a block ("finish and stop"): a block is the
+opposite of a stop, it buys one more turn, and a goal's own evaluator would start the next one
+anyway; ending the turn is what both agents offer for it. Reading the transcript for cost or for
+the prompt: its format is each agent's own and changes, the file may lag the turn, and a loop
+keeps transcripts out of its log (conformance 9). Opening the next round when one ends, so the
+board shows the session as running: a session that is closed would leave a round open for good
+and read as stalled. A `commands.start` that resumes the session: the board would then start an
+agent product by name. One command per agent: the two inputs differ only in fields this command
+does not need.
+
+**What it costs.** A round is a turn and has no duration, no cost and no verdict but `continue`:
+the hook cannot see what a goal's evaluator decides, so a goal session never reads as `done`. An
+answer reaches the agent only when a turn ends. The settings are each agent's own format and
+change with it; the date they were read is in `agents.py`. An entry the board did not sign is
+marked read and dropped, as `loopcaptain inbox` drops it. The round number is read from the log
+and then written, with no lock in between, as for every writer of a loop's log: two sessions
+that share `--loop` and end a turn together can both write round N, so the page on goal sessions
+tells sessions that run side by side to keep a loop each.

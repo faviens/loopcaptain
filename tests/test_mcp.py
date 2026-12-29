@@ -157,7 +157,7 @@ def test_a_bad_call_is_refused_in_one_line(repo: Path, call: Any, message: str) 
 def test_an_inbox_line_this_version_cannot_read_can_still_be_marked_read(repo: Path) -> None:
     register(repo)
     with (repo / ".loops" / "plan-loop" / "inbox.jsonl").open("a") as inbox:
-        inbox.write('{"id": "later-1", "ts": "2026-11-15T08:00:00Z", "kind": "pause"}\n')
+        inbox.write('{"id": "later-1", "ts": "2026-11-15T08:00:00Z", "kind": "defer"}\n')
 
     said = mcp.emit("plan-loop", "inbox_read", {"ids": ["later-1"]}, repo=str(repo))
 

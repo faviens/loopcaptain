@@ -89,12 +89,16 @@ wait for a yes. Do not add this repository as a dependency of a loop. A
 loop an agent session drives adds the MCP server, `loopcaptain mcp` over
 stdio, installed with its extra (`uv tool install 'loopcaptain[mcp]'`):
 `loopcaptain mcp-config <agent>` prints the line for it,
-[docs/agents.md](docs/agents.md) lists every agent.
+[docs/agents.md](docs/agents.md) lists every agent. A goal session or a
+timed loop of an agent with a Stop hook needs no tool call at all:
+`loopcaptain hook-config <agent>` prints the settings that make it run
+`loopcaptain hook stop` at every turn end
+([docs/goal-sessions.md](docs/goal-sessions.md)).
 
 ### What the board does and does not do
 
-1. **Steering.** An answer, a note or "Stop" append a signed line to the
-   loop's `inbox.jsonl`. "Start" runs `commands.start` from the loop's own
+1. **Steering.** An answer, a note, "Stop", "Pause" or "Resume" append a
+   signed line to the loop's `inbox.jsonl`. "Start" runs `commands.start` from the loop's own
    `loop.json` in its repository, without a shell and with only `PATH`,
    `HOME`, `LANG` and `TERM` from the board's environment, and
    `LOOPCAPTAIN_INBOX_KEY` naming the key the board signs with; the first
@@ -197,7 +201,10 @@ stdio, installed with its extra (`uv tool install 'loopcaptain[mcp]'`):
    takes the token.
 8. **Neutral and invented.** An agent product may be named as an example
    ("Claude Code's `/loop`"); nothing may need one to run or to be
-   understood. No company, client or real loop is named anywhere, the
+   understood. An adapter, the docs and one comparison table may name the
+   open-source tool or agent product they are about, since an adapter is
+   found by the name of what it adapts. No company as a client and no real
+   loop is named anywhere, the
    repository's own addresses excepted (`[project.urls]` in
    `pyproject.toml`, its `owner/repo` path in a badge, its
    `owner.github.io/repo` site): not in code, pages, the standard,
@@ -264,7 +271,9 @@ and no model.
 3. **The helper appears twice by design:** in the spec's text and as
    `standard/loops.py`, which `loopcaptain demo` copies beside the example
    loop (`src/loopcaptain/demo/loop.py`). Change the spec, then copy; tests
-   compare them byte for byte.
+   compare them byte for byte. Add the hash of the text it replaces
+   to `EARLIER_HELPERS` in `protocol/validate.py`, so `validate` names the
+   copies loops still carry.
 4. **A running board does not reload Python.** Restart `make serve` after a
    change under `src/`.
 5. **`demo/` is local, and the board's state is not in the checkout.**
@@ -277,7 +286,9 @@ and no model.
 6. **Status is derived, never stored.** "running" means a round is open
    and a line arrived in the last 45 minutes (`STALE_AFTER`), or the board
    itself started the process and it is alive. A loop that dies mid-round
-   shows as stalled, not failed.
+   shows as stalled, not failed. "paused" is folded from the inbox and
+   the `inbox_read` lines: the last pause or resume the loop took is a
+   pause, and it has started no round or step since.
 7. **The pid the board remembers survives a restart of the board,** with
    the machine's boot time and the process's own start time beside it: a
    record from before a reboot, or a pid a later process holds now, never

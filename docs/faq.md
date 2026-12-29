@@ -24,8 +24,8 @@ the MCP server. [Connect or build a loop](connect.md) has the steps.
 
 ## How do I stop or steer a running agent loop?
 
-Press Stop on the loop's page, answer its question with a button, or type
-a note for the next round. The board appends a signed line to the loop's
+Press Stop or Pause on the loop's page, answer its question with a
+button, or type a note for the next round. The board appends a signed line to the loop's
 `inbox.jsonl`; the loop reads it at the start of a round and acts on it.
 The signature lets the loop tell your line from one an agent wrote into
 the file. See [The board](board.md).

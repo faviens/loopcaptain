@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from loopcaptain.agents import agent, checkout_of
+from loopcaptain.board import app as board_app
 from loopcaptain.board.app import create_app, entry_address
 from loopcaptain.board.discover import Config
 from loopcaptain.board.steer import Runner
+from tests.test_board import let_in
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -70,3 +73,18 @@ def test_every_page_of_the_shots_is_reached_through_the_entry_of_its_own_board(
         assert answer.status_code == 303, path
         assert answer.headers["location"] == path
         assert "loopcaptain" in answer.headers.get("set-cookie", "")
+
+
+def test_the_board_of_the_shots_shows_the_installed_command_and_no_folder_of_this_machine(
+    shots: types.ModuleType, board: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A picture of the Connect page showed `uv run --project` with the folder of whoever took it."""
+    monkeypatch.setattr(board_app, "checkout_of", checkout_of)  # put back after the test
+    before = let_in(board).get("/connect?agent=claude-code").text
+
+    shots.as_installed()
+    page = board.get("/connect?agent=claude-code").text
+
+    assert str(ROOT) in before  # a checkout names its own folder, which is right outside a picture
+    assert agent("claude-code", "").add in page and str(ROOT) not in page  # the installed command
+    assert shots.BOARD[1:] == [str(SCRIPTS / "shots.py"), "--board"]

@@ -368,7 +368,7 @@ def test_a_line_stamped_in_the_future_does_not_keep_a_silent_loop_running(
         [
             '{"ts": "2026-11-15T06:00:00Z", "event": "round_started", "round": 1}',
             '{"ts": "2026-11-15T09:03:00Z", "event": "heartbeat"}',
-            '{"ts": "2026-12-24T09:00:00Z", "event": "step_started", "round": 1, "step": "work"}',
+            '{"ts": "2099-12-24T09:00:00Z", "event": "step_started", "round": 1, "step": "work"}',
         ],
     )
     manifest = store.read_manifest(repo, "scan")

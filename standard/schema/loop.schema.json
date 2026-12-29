@@ -276,6 +276,19 @@
       "title": "Title",
       "type": "string"
     },
+    "token_cap": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Token Cap"
+    },
     "workspace": {
       "anyOf": [
         {

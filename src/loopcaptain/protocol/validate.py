@@ -8,8 +8,10 @@ inbox nobody reads). `--strict` counts warnings as problems.
 from __future__ import annotations
 
 import math
+import shlex
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 
 from loopcaptain.protocol import store
@@ -51,11 +53,12 @@ def validate_repo(repo: Path) -> list[str]:
     return validate_report(repo).problems
 
 
-def validate_report(repo: Path) -> Report:
+def validate_report(repo: Path, named: Path | None = None) -> Report:
     """Problems and warnings of every loop in a repository.
 
     Only folders whose loop.json carries the `protocol` field are loops; anything else another
-    tool keeps under the same name is not this protocol's business.
+    tool keeps under the same name is not this protocol's business. `named` is the repository as
+    the person wrote it, for a command they are told to run from where they stand.
     """
     folder = repo / FOLDER
     if not folder.is_dir():
@@ -71,7 +74,45 @@ def validate_report(repo: Path) -> Report:
     report = Report()
     for loop_id in loops:
         report.extend(f"{loop_id}/", validate_loop(repo, loop_id))
+    report.warnings.extend(earlier_helpers(repo, named or repo))
     return report
+
+
+#: The sha256 of standard/loops.py as earlier releases shipped it, and the first release with each.
+#: A helper that changes adds the text it replaces here; the current one is never listed.
+EARLIER_HELPERS: dict[str, str] = {
+    "87b8f63131d29c63f99ba2ef90d6f33f7277e9070a15193482429c9e776f2946": "0.9.2",
+    "21750e325f9e84f80277007b97d570e6d6546fc47ea0e3cd24ced0c89f471e49": "0.6.0",
+    "1bf138fcc5e7ab522e0220459ee7266a874343b6328ab0e10ca713a7fbdefef9": "0.6.0",
+    "b408a71383dd3d091861df38c96e2f3c9c7898864ea7038a347f83ba5ee336a9": "0.6.0",
+    "b6c5bca7b5655276ed3d3789e44484c1999bf766010881932380888061123085": "0.4.0",
+    "f9c0db9b1affe6659033ae9a488580e4feb7b8c926f34f4fd77559e1acdad2e6": "0.4.0",
+    "02e5cf46072bc6d1a4cd8595e72670dd936131824f0e5cece75a7de0a211243c": "0.4.0",
+    "1a45521a3768cd16b9a9e00f3255a7b1c296510de73bb1d07c41ccd8f21281d8": "0.1.0",
+}
+
+
+def earlier_helpers(repo: Path, named: Path) -> list[str]:
+    """One warning per `loops.py`, up to two folders deep, that is the helper of an earlier release.
+
+    A pasted helper does not change when the package does. Only a byte-for-byte copy is named:
+    a helper somebody edited, or another file of that name, is theirs. The command it suggests
+    names the file under `named`, the repository as the person wrote it, quoted for a shell: a
+    folder's name is never read as a command when the line is pasted.
+    """
+    warnings = []
+    for pattern in ("loops.py", "*/loops.py", "*/*/loops.py"):
+        for path in sorted(repo.glob(pattern)):
+            where = path.relative_to(repo)
+            if any(part.startswith(".") for part in where.parts) or not path.is_file():
+                continue
+            release = EARLIER_HELPERS.get(sha256(path.read_bytes()).hexdigest())
+            if release:
+                warnings.append(
+                    f"{where}: the helper of release {release}, replaced since; "
+                    f"`loopcaptain helper --write {shlex.quote(str(named / where))}` writes the current one"
+                )
+    return warnings
 
 
 def validate_loop(repo: Path, loop_id: str) -> Report:
@@ -94,6 +135,7 @@ def validate_loop(repo: Path, loop_id: str) -> Report:
     report.warnings += future_events(events, now())
     report.warnings += stop_in_a_round(events)
     report.warnings += odd_values(manifest, events)
+    report.warnings += unread_caps(manifest, store.manifest_as_written(repo, loop_id))
     report.warnings += long_log(repo, loop_id)
     return Report(list(dict.fromkeys(report.problems)), list(dict.fromkeys(report.warnings)))
 
@@ -313,6 +355,13 @@ def future_events(events: list[AnyEvent], at: datetime) -> list[str]:
     ]
 
 
+def unread_caps(manifest: Manifest, written: dict[str, object]) -> list[str]:
+    """A `token_cap` the file names and the models read as none: not a whole number of at least 1."""
+    if written.get("token_cap") is None or manifest.token_cap is not None:
+        return []
+    return ["loop.json: token_cap is not a whole number of at least 1; the board shows no token cap"]
+
+
 def stop_in_a_round(events: list[AnyEvent]) -> list[str]:
     """A `loop_stopped` while a round is open ends nothing: the round still waits for its `round_finished`."""
     open_rounds: set[int] = set()
@@ -347,6 +396,8 @@ def odd_values(manifest: Manifest, events: list[AnyEvent]) -> list[str]:
     warnings = []
     if manifest.cost_cap_usd is not None and not math.isfinite(manifest.cost_cap_usd):
         warnings.append("loop.json: cost_cap_usd is not a finite number; the board shows no cost cap")
+    if manifest.token_cap is not None and manifest.token_cap > LARGEST_COUNT:
+        warnings.append("loop.json: token_cap is larger than any count; the board shows no token cap")
     for number, event in enumerate(events, start=1):
         times = [getattr(event, name, None) for name in ("ts", "at", "next_at")]
         years = sorted({moment.year for moment in times if moment and moment.year not in USUAL_YEARS})

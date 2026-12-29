@@ -39,13 +39,15 @@ nothing is the second, [Build a loop from nothing](#build-a-loop-from-nothing).
    cost if the loop knows them), `round_finished` where the verdict is
    known. Report as it happens; a loop that can only report later gives
    each line `at`, the time it really happened. In Python, copy
-   [loops.py][loops.py] and call `emit`;
+   [loops.py][loops.py] (`loopcaptain helper --write <path>` writes it) and
+   call `emit`;
    elsewhere, append one JSON line. A loop driven by an agent session, with
    no script, uses the `loopcaptain` MCP server instead (LOOPS.md,
    section 5).
 4. **Listen.** At the start of every round call `inbox`: a `reply` is the
    person's steering for the work, a `stop` means finish this round and
-   end. Where the loop needs the person, emit `question`. Act only on an
+   end, a `pause` means stand still until a `resume`. Where the loop
+   needs the person, emit `question`. Act only on an
    entry whose `signed` is `true`: `false` means the board did not write
    it, `null` that the loop could not read the key to check.
 5. **Start command, optional.** If the loop can be started with one
@@ -106,10 +108,11 @@ at the end.
 
 1. What is the loop for: the result in one sentence, and who reads it.
 2. When is it done: a bar a reviewer can check, ideally a number.
-3. What may it cost: rounds, minutes and money. These become
-   `round_cap`, `runtime_cap_minutes` and `cost_cap_usd`. A cap is above
-   zero; a loop that may spend nothing leaves `cost_cap_usd` out and calls
-   no paid service.
+3. What may it cost: rounds, minutes, money and tokens. These become
+   `round_cap`, `runtime_cap_minutes`, `cost_cap_usd` and `token_cap`; a
+   loop whose agent runs on a subscription and reports no price caps
+   tokens. A cap is above zero; a loop that may spend nothing leaves
+   `cost_cap_usd` out and calls no paid service.
 4. Where should it ask the person, and what may it decide alone.
 5. What must it never do: push, publish, spend, delete. Those steps get a
    question with options, never a default.
@@ -165,6 +168,13 @@ Write the answers into `brief.md` and the `brief` of `loop.json`.
    during a round ends it with its real verdict (`done` if the goal was
    met, else `stopped`); one read between rounds is `loop_stopped`. Act on
    no entry whose `signed` is not `true`.
+6. Honour a `pause` the same way: finish the step under way, then start
+   nothing and read the inbox every few seconds or minutes until a
+   `resume` comes, or a `stop`, which still ends the loop (LOOPS.md,
+   section 3, has the lines to copy). Emit a `heartbeat` at once and at
+   least every half hour while it stands still: the board shows the loop
+   as paused meanwhile, not as stalled, for as long as it does. A loop
+   that ends with a pause as the last thing it read emits `loop_stopped`.
 
 ## 5. Ask the person well
 

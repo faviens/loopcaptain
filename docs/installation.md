@@ -6,7 +6,10 @@ description: "Install Loopcaptain from PyPI with uv, pipx or pip, run it once th
 # Installation
 
 Loopcaptain is one Python package with one command, `loopcaptain`. It runs
-on macOS and Linux and needs Python 3.12 or later. A loop that reports to
+on macOS and Linux and needs Python 3.12 or later. On Windows it runs
+inside WSL 2, which the maintainers have not tested yet; it does not run
+on Windows itself, since the board ends a loop by its process group and
+opens files without following links, which Windows does differently. A loop that reports to
 the board installs nothing: it writes its files, see
 [Connect or build a loop](connect.md).
 

@@ -32,9 +32,12 @@ def minutes(value: int | None) -> str:
 
 
 def tokens(value: int) -> str:
+    """A count of tokens, short: 110, 49k, 1.2M."""
     if not value:
         return ""
-    return f"{value / 1_000_000:.1f}M" if value >= 1_000_000 else f"{value / 1000:.0f}k"
+    if value < 1000:
+        return str(value)
+    return f"{value / 1_000_000:.1f}M" if value >= 999_500 else f"{value / 1000:.0f}k"
 
 
 def stamp(value: datetime | None) -> str:
