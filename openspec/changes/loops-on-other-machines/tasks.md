@@ -37,7 +37,7 @@
 
 - [x] 5.1 The far end takes `start` and `end` through its own `Runner`, and refuses a command text that differs from its `loop.json`; verify with the example loop's command and with a changed one
 - [x] 5.2 Start and End for a copy write a request the sync carries, and the page shows the result; verify through the app that no local process starts
-- [ ] 5.3 `SECURITY.md`, `docs/ARCHITECTURE.md`, `README.md` and `AGENTS.md` §A say what is copied, what `sync` contacts and where a start runs, once reading, steering and starting are all there to describe; verify the docs tests pass
+- [x] 5.3 `SECURITY.md`, `docs/ARCHITECTURE.md`, `README.md` and `AGENTS.md` §A say what is copied, what `sync` contacts and where a start runs, once reading, steering and starting are all there to describe; verify the docs tests pass
 - [x] 5.4 Run `make check` and `make specs`; all exit 0
 
 ## 6. The files a loop names

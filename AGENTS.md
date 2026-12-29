@@ -4,7 +4,8 @@ The single source of truth. `CLAUDE.md` and `GEMINI.md` only point here. §A
 is for using the board and connecting a loop, §B for changing this
 repository.
 
-One board for every agent loop on a laptop. A loop, in its own repository,
+One board for every agent loop on a laptop, and on the other machines
+its owner reaches with `ssh`. A loop, in its own repository,
 writes a few small files into `.loops/<loop-id>/`; the board reads them,
 shows where the loop stands, and writes the person's answers back. A loop
 never imports this repository.
@@ -18,6 +19,7 @@ never imports this repository.
 | Change what a loop may say (a field, an event) | [src/loopcaptain/protocol/AGENTS.md](src/loopcaptain/protocol/AGENTS.md) |
 | Change a page, the look, the graph, steering | [src/loopcaptain/board/AGENTS.md](src/loopcaptain/board/AGENTS.md) |
 | Change an MCP tool | [src/loopcaptain/mcp_server/AGENTS.md](src/loopcaptain/mcp_server/AGENTS.md) |
+| Change how loops of other machines are copied or steered | `src/loopcaptain/machines/`, and the reading side in `src/loopcaptain/board/copies.py` |
 | Know why it is built this way | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | See what is open | the ledgers in [.agent/](.agent) |
 | See what a change in flight will do | its folder in [openspec/changes/](openspec/changes) |
@@ -96,6 +98,21 @@ timed loop of an agent with a Stop hook needs no tool call at all:
 `loopcaptain hook stop` at every turn end
 ([docs/goal-sessions.md](docs/goal-sessions.md)).
 
+### 6. Loops on other machines
+
+Ask which other machines run loops and under which name `ssh` reaches
+each. A machine must be reachable without a typed password.
+
+1. On each of them: `uv tool install loopcaptain`, then
+   `loopcaptain watch <folder> --root` for the folders the person names
+   there (the questions of step 1 apply to each machine).
+2. On the machine with the board: `loopcaptain machines add <name>` for
+   each, then `loopcaptain machines sync` in a terminal of its own beside
+   `loopcaptain serve`. `loopcaptain machines` lists them with when each
+   last answered.
+3. `loopcaptain machines remove <name>` takes one off; `--forget` also
+   deletes the copy of its loops.
+
 ### What the board does and does not do
 
 1. **Steering.** An answer, a note, "Stop", "Pause" or "Resume" append a
@@ -116,6 +133,12 @@ timed loop of an agent with a Stop hook needs no tool call at all:
    short or ends (`loopcaptain notify --test` tries it). A person who
    runs `loopcaptain telegram` is told in the chats they paired. See
    [SECURITY.md](SECURITY.md).
+3. **Other machines.** `loopcaptain machines sync` is a process of its
+   own, not the board. It runs the system's `ssh` for the machines named
+   in the person's own config and nothing else, copies their loops' files
+   into the state folder, and carries what the person sends back. A
+   Start for a loop on another machine runs on that machine; nothing of a
+   copy is ever run here.
 
 ---
 
@@ -317,17 +340,24 @@ ones above, run from the command line.
    shows as stalled, not failed. "paused" is folded from the inbox and
    the `inbox_read` lines: the last pause or resume the loop took is a
    pause, and it has started no round or step since.
-7. **The pid the board remembers survives a restart of the board,** with
+7. **A copy is a repository with `Repo.machine` set.** Whatever reaches a
+   loop through its path works for a loop on another machine; whatever
+   runs, signs or reads this machine's process table must ask
+   `repo.machine` first. `Runner.start` and `Runner.kill` refuse a copy.
+   The far end and the sync speak `VERSION` of `machines/far_end.py`:
+   a request or reply field may be added, and a machine with an older
+   `loopcaptain` answers an unknown request with a refusal in words.
+8. **The pid the board remembers survives a restart of the board,** with
    the machine's boot time and the process's own start time beside it: a
    record from before a reboot, or a pid a later process holds now, never
    reads as alive, and End signals nothing then. Both times come from the
    kernel (a clock, `/proc`, `sysctl`), not from `ps`, since the board runs
    nothing but `commands.start`.
-8. **The page reloads itself every few seconds while files change,** but
+9. **The page reloads itself every few seconds while files change,** but
    not while a text field holds text that was not sent, or the cursor. A
    template that adds another kind of field must add it to that rule in
    `static/board.js`.
-9. **Base every branch on this repository's `main`.** A private archive
+10. **Base every branch on this repository's `main`.** A private archive
    of the project's earlier history exists, and its `main` has diverged
    from this one. A branch cut from it, or pushed to it, has to be
    replayed here; check `git remote -v` before the first commit.

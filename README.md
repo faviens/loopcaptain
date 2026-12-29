@@ -159,6 +159,31 @@ fault and the loop asks you what to do:
 [standard/AGENTS.md](standard/AGENTS.md) walks an agent through each, and
 through building a loop from nothing.
 
+## Loops on other machines
+
+One board can show the loops of every machine you reach with `ssh`: a
+virtual machine, a server, a second laptop.
+
+```bash
+# on each other machine, once
+uv tool install loopcaptain
+loopcaptain watch ~/projects --root
+
+# on the machine with the board
+loopcaptain machines add build-box     # the name `ssh build-box` reaches it under
+loopcaptain machines sync              # beside `loopcaptain serve`, in a terminal of its own
+```
+
+Each loop then appears on the first page with its machine's name, and
+the page can be narrowed to one machine. An answer, a note, Stop, Pause
+and Resume reach the loop on its machine, signed there; Start runs the
+loop's command on that machine. A machine that stops answering is named
+with the time it last answered, and its loops stay shown as they last
+stood. Nothing listens on the other machines and no password is kept:
+the sync uses your own `ssh` setup and never prompts, so the machine
+must be reachable with a key or an agent. `ControlMaster` in
+`~/.ssh/config` makes each turn cheap.
+
 ## Commands
 
 ```bash
@@ -175,6 +200,8 @@ loopcaptain hook stop                     # an agent's Stop hook: a round per tu
 loopcaptain hook-config <agent>           # the settings that make your agent run that hook
 loopcaptain status [--watch] [--json]     # where every loop stands, in the terminal or for a script
 loopcaptain hide <repository> <loop>      # one loop off the first page
+loopcaptain machines [add|remove <name>]  # the other machines whose loops the board shows
+loopcaptain machines sync                 # ask them over ssh, until Ctrl-C
 ```
 
 From a checkout, put `uv run` in front, or use the `make` targets in

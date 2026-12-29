@@ -183,6 +183,40 @@ reaches a loop:
    passed to a started loop. What the bridge remembers (which button
    means what, what was sent) is in `telegram.json` in the state
    folder, readable by the user only.
+10. **Other machines, only when named:** nothing contacts another
+    machine until the person names one (`loopcaptain machines add`) and
+    runs `loopcaptain machines sync`. The names are read from the person's
+    own config only, as the `notify` address is. The sync is a process of
+    its own: the board still runs nothing but `commands.start` and makes
+    no connection. For each named machine the sync runs the system's
+    `ssh`, with the person's own `~/.ssh/config`, keys and agent, never
+    with a prompt (`BatchMode`), and keeps no credential. The command
+    line is the same for every machine and every request: of the machine
+    it holds the name, which must be a plain host name with or without a
+    user, and of a loop or an answer it holds nothing. What a loop wrote
+    and what the person sent travel as JSON on standard input.
+    The other machine answers through `loopcaptain far-end`. It hands
+    out the loops of the repositories its own config watches and no
+    other folder: their three files and, of the other files, those a
+    loop names that its own board would show. A request names a loop by
+    the repository key and loop id that machine handed out, never by a
+    path. Whoever may run `far-end` there may already write the inbox
+    and read the keys, being that user; it grants nothing new.
+    What a machine sends is not trusted: a repository key, a loop id or
+    a file path that would leave the machine's folder of copies is left
+    out and named, a reply over 64 MB is not read, and a call ends after
+    60 seconds. The copies lie in the state folder, the user's alone.
+    Their text is shown as a local loop's is, and nothing in a copy is
+    ever run on this machine: the runner refuses a copy whatever route
+    asks. Start for a loop on another machine is carried to that machine
+    and runs there, the declared command only, and only while it is
+    still the text the person read; a Start that could not be carried
+    within two minutes is dropped. A line for the inbox is signed anew
+    on the machine the loop runs on, with that machine's key, and a
+    copy's inbox is trusted as that machine judges it.
+    A machine you name is one whose loop text you are willing to read
+    and whose `ssh` login you already hold. A machine that is taken over
+    can show false loops and questions; it cannot start anything here.
 
 ## Reporting a vulnerability
 
