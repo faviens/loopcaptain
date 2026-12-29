@@ -462,6 +462,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("spec", help="print LOOPS.md, the protocol to paste into a loop")
     commands.add_parser("mcp", help="run the MCP server on stdio")
 
+    commands.add_parser(
+        "far-end",
+        help="answer one request of another machine's `machines sync`: JSON on standard input, JSON out",
+    )
     telegram = commands.add_parser(
         "telegram", help="message a Telegram chat when a loop needs you, and take answers back"
     )
@@ -780,6 +784,19 @@ def run_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_far_end(args: argparse.Namespace) -> int:
+    """One request from standard input, one reply to standard output; 1 where it was refused."""
+    from loopcaptain.machines.far_end import answer
+
+    try:
+        request = json.loads(sys.stdin.read())
+    except (ValueError, RecursionError):
+        request = None
+    reply = answer(request)
+    say([json.dumps(reply, ensure_ascii=False)])
+    return 0 if reply["ok"] else 1
+
+
 def run_notify(args: argparse.Namespace) -> int:
     """What `notify:` is set to, and with `--test` one message sent there. The address is a secret
     of the person's: only its host is printed, and a failure is named by its kind."""
@@ -833,6 +850,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "spec": run_spec,
     "mcp": run_mcp,
     "telegram": run_telegram,
+    "far-end": run_far_end,
     "notify": run_notify,
 }
 

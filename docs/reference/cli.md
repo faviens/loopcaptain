@@ -246,6 +246,14 @@ Run the MCP server on stdio.
 loopcaptain mcp [-h]
 ```
 
+## `far-end`
+
+Answer one request of another machine's `machines sync`: JSON on standard input, JSON out.
+
+```text
+loopcaptain far-end [-h]
+```
+
 ## `telegram`
 
 Message a Telegram chat when a loop needs you, and take answers back.

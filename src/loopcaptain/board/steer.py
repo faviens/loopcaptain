@@ -38,16 +38,13 @@ from loopcaptain.board.discover import (
     put_aside,
     safe_key,
 )
+from loopcaptain.board.places import state_home as state_home  # its earlier home: importers keep working
 from loopcaptain.protocol.models import Manifest, now
 from loopcaptain.protocol.signing import KEY_ENV, board_keys, hand_out, key_path
 from loopcaptain.protocol.store import StoreError, loop_dir
 
 log = logging.getLogger("loopcaptain.steer")
 
-STATE_ENV = "LOOPCAPTAIN_STATE"
-XDG_STATE_ENV = "XDG_STATE_HOME"
-STATE_FOLDER = "loopcaptain"
-USER_STATE = Path("~/.local/state")
 MAX_PID = 2**31
 LOG_TAIL_LINES = 30
 LOG_TAIL_BYTES = 20_000
@@ -125,18 +122,6 @@ def darwin_start_time(pid: int) -> float | None:
     seconds = ctypes.c_long.from_buffer(buffer, 0).value
     micros = ctypes.c_int32.from_buffer(buffer, ctypes.sizeof(ctypes.c_long)).value
     return seconds + micros / 1_000_000
-
-
-def state_home() -> Path:
-    """Where the board keeps its records: the folder `LOOPCAPTAIN_STATE` names, else the user's own
-    state folder (`$XDG_STATE_HOME/loopcaptain`, else `~/.local/state/loopcaptain`)."""
-    named = os.environ.get(STATE_ENV)
-    if named:
-        return Path(named).expanduser()
-    base = os.environ.get(XDG_STATE_ENV)
-    # The XDG text says a relative path there is to be ignored.
-    root = Path(base) if base and Path(base).is_absolute() else USER_STATE.expanduser()
-    return root / STATE_FOLDER
 
 
 def minimal_env() -> dict[str, str]:

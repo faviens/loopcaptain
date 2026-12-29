@@ -2,11 +2,11 @@
 
 ## 1. The far end reads
 
-- [ ] 1.1 Move `state_home` into `board/places.py` with `machines_home` beside it; verify the existing tests pass unchanged
-- [ ] 1.2 Add `machines/far_end.py` with the `pull` request: the watched repositories, each loop's three files, the log's tail by size and hash; verify with tests for a first pull, a tail, a rewritten log and a half-written last line
-- [ ] 1.3 `pull` returns each loop's untrusted ids and the process its `Runner` recorded; verify with a test that forges an inbox line
-- [ ] 1.4 Add the command `loopcaptain far-end` (JSON in, JSON out, an error as `{"ok": false}`); verify through `cli.main` with a malformed request
-- [ ] 1.5 Run `make docs-pages`, `make check` and `make specs`; all exit 0
+- [x] 1.1 Move `state_home` into `board/places.py` with `machines_home` beside it; verify the existing tests pass unchanged
+- [x] 1.2 Add `machines/far_end.py` with the `pull` request: the watched repositories, each loop's three files, the log's tail by size and hash; verify with tests for a first pull, a tail, a rewritten log and a half-written last line
+- [x] 1.3 `pull` returns each loop's untrusted ids and the process its `Runner` recorded; verify with a test that forges an inbox line
+- [x] 1.4 Add the command `loopcaptain far-end` (JSON in, JSON out, an error as `{"ok": false}`); verify through `cli.main` with a malformed request
+- [x] 1.5 Run `make docs-pages`, `make check` and `make specs`; all exit 0
 
 ## 2. Machines are named and copied
 
