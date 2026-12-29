@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from loopcaptain import hook
 from loopcaptain.agents import HOOK_AGENTS, agent, agents, checkout_of, hook_settings, markdown
+from loopcaptain.board import notify
 from loopcaptain.board.access import HOST
 from loopcaptain.board.discover import (
     CONFIG_ENV,
@@ -30,6 +31,7 @@ from loopcaptain.board.discover import (
     find_repos,
     load_all,
     load_config,
+    own_config,
     put_aside,
     survey,
 )
@@ -206,9 +208,38 @@ def serve_board(port: int) -> int:
     board_keys()
     session = session_for(port)
     sys.stdout.write(f"open {entry_address(port, session)}   ({watched_line()})\n")
+    say(notify_lines())
     sys.stdout.flush()
     serve(port, session)
     return 0
+
+
+def notify_lines() -> list[str]:
+    """Where the board sends its messages, the address shown as its host alone; nothing where
+    no address is set."""
+    try:
+        settings = notify.read_settings(own_config())
+    except (StoreError, notify.NotifyError) as error:
+        return [*set_aside_warnings(), f"notify: off, the setting is refused: {error}"]
+    if settings is None:
+        return set_aside_warnings()
+    end = "" if settings.done else ", the end of a loop not sent"
+    return [
+        *set_aside_warnings(),
+        f"notify: {notify.masked(settings.url)} ({settings.format} body, {settings.text} text{end})",
+    ]
+
+
+def set_aside_warnings() -> list[str]:
+    """A warning where the config of this folder holds a `notify:` key: it is read only from the
+    person's own config, so a repository cannot ship an address. The file is named, never the address."""
+    ignored = notify.set_aside()
+    if ignored is None:
+        return []
+    return [
+        f"warning: `notify:` in {ignored.name} is not read; "
+        f"set it in {as_written(config_target())}, or in the file {CONFIG_ENV} names"
+    ]
 
 
 def seconds_above_zero(text: str) -> float:
@@ -351,6 +382,11 @@ def build_parser() -> argparse.ArgumentParser:
     hook_config.add_argument(
         "--checkout", default=checkout_of(CHECKOUT), help="the folder of this repository, if run from one"
     )
+
+    notify_cmd = commands.add_parser(
+        "notify", help="say where the board sends its messages, the address shown as its host alone"
+    )
+    notify_cmd.add_argument("--test", action="store_true", help="send one test message to that address")
 
     commands.add_parser("spec", help="print LOOPS.md, the protocol to paste into a loop")
     commands.add_parser("mcp", help="run the MCP server on stdio")
@@ -666,6 +702,34 @@ def run_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_notify(args: argparse.Namespace) -> int:
+    """What `notify:` is set to, and with `--test` one message sent there. The address is a secret
+    of the person's: only its host is printed, and a failure is named by its kind."""
+    try:
+        settings = notify.read_settings(own_config())
+    except notify.NotifyError as error:
+        raise StoreError(f"the `notify:` setting is refused: {error}") from None
+    if settings is None:
+        where = as_written(config_target())
+        say(
+            [
+                *set_aside_warnings(),
+                f"no `notify:` address is set in {where}; the board sends nothing anywhere",
+            ]
+        )
+        return 1 if args.test else 0
+    if not args.test:
+        say([*notify_lines(), "`loopcaptain notify --test` sends one test message there"])
+        return 0
+    try:
+        notify.post(settings, notify.sample_text())
+    except notify.NotifyError as error:
+        sys.stderr.write(f"loopcaptain: not sent: {error}\n")
+        return 1
+    say([*set_aside_warnings(), f"sent to {notify.masked(settings.url)}"])
+    return 0
+
+
 def run_serve(args: argparse.Namespace) -> int:
     return serve_board(args.port)
 
@@ -690,6 +754,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "hook-config": run_hook_config,
     "spec": run_spec,
     "mcp": run_mcp,
+    "notify": run_notify,
 }
 
 

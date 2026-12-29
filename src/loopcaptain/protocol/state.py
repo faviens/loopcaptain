@@ -28,6 +28,7 @@ from loopcaptain.protocol.models import (
     Option,
     Question,
     QuestionClosed,
+    QuestionEnd,
     RoundFinished,
     RoundStarted,
     StepError,
@@ -200,6 +201,16 @@ class RoundState:
 
 
 @dataclass(frozen=True)
+class ClosedQuestion:
+    """A question the loop ended itself with `question_closed`: which asking, when, and why."""
+
+    id: str | None
+    asked: datetime
+    closed: datetime
+    reason: QuestionEnd
+
+
+@dataclass(frozen=True)
 class OpenQuestion:
     text: str
     asked: datetime
@@ -290,6 +301,9 @@ class LoopState:
     #: Every question the loop asked that is still open, in the order asked; `question` is the
     #: one the person is shown first.
     questions: tuple[OpenQuestion, ...] = ()
+    #: Every asking the loop ended itself, in the order it ended them. No page shows these: a
+    #: reader of the state tells from them a question that was closed from one that ran out.
+    closed_questions: tuple[ClosedQuestion, ...] = ()
     inbox: tuple[InboxState, ...] = ()
     items: tuple[ItemState, ...] = ()
     last_event: datetime | None = None
@@ -417,6 +431,7 @@ def fold(
     items: dict[str, ItemState] = {}
     read_ids: set[str] = set()
     asked: list[Question] = []
+    closed: list[ClosedQuestion] = []
     ended: LoopStopped | None = None
     expected: datetime | None = None
     start: StartState | None = None
@@ -466,6 +481,7 @@ def fold(
             # It names the question it closes; without a name it closes the latest.
             named = [q for q in asked if q.id == event.question] if event.question else asked[-1:]
             asked = [q for q in asked if q not in named[-1:]]
+            closed += [ClosedQuestion(q.id, q.ts, event.ts, event.reason) for q in named[-1:]]
         elif isinstance(event, Check):
             item = items.get(event.item, ItemState(event.item))
             check = CheckState(
@@ -510,6 +526,7 @@ def fold(
         status=status,
         question=question,
         questions=tuple(questions),
+        closed_questions=tuple(closed),
         inbox=tuple(InboxState(entry, entry.id in read_ids, entry.id not in untrusted) for entry in inbox),
         items=tuple(items.values()),
         last_event=last_event,
@@ -753,13 +770,21 @@ def open_questions(
         )
         for question in asked
     ]
+    waiting = unanswered(waiting, inbox)
+    return [question for question in waiting if not (question.gives_up and question.gives_up < at)]
+
+
+def unanswered(waiting: list[OpenQuestion], inbox: list[InboxEntry]) -> list[OpenQuestion]:
+    """Of the questions that wait, in the order asked, those no reply of `inbox` answers: a
+    reply answers the question it names, or without a name the one that was shown when it was
+    written, and no second one."""
     replies = [entry for entry in inbox if entry.kind == "reply" and not entry.finding]
     for reply in sorted(replies, key=lambda entry: entry.ts):
         before = [question for question in waiting if question.asked <= reply.ts]
         named = [question for question in before if question.id == reply.question]
         answered = (named[-1] if named else None) if reply.question else shown_first(before)
         waiting = [question for question in waiting if question is not answered]
-    return [question for question in waiting if not (question.gives_up and question.gives_up < at)]
+    return waiting
 
 
 def status_of(

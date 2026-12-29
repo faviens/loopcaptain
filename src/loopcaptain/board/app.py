@@ -13,10 +13,12 @@ import hmac
 import logging
 import posixpath
 import secrets
+import signal
+import threading
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, cast
@@ -43,6 +45,7 @@ from loopcaptain.board.discover import (
     load_config,
     load_loop,
     loops_of,
+    own_config,
     put_aside,
     reason,
     unreadable_folders,
@@ -51,6 +54,7 @@ from loopcaptain.board.errors import add_error_pages, secured
 from loopcaptain.board.files import TEXT_SUFFIXES, inside, is_named, named_paths, read_bounded
 from loopcaptain.board.filters import ago, lead, minutes, place, stamp, tokens, usd
 from loopcaptain.board.graph import layout
+from loopcaptain.board.notify import Notifier, read_settings
 from loopcaptain.board.overview import (
     APART,
     GROUPS,
@@ -60,7 +64,7 @@ from loopcaptain.board.overview import (
     repeated_ids,
     toward,
 )
-from loopcaptain.board.steer import Runner
+from loopcaptain.board.steer import Runner, views_as_shown
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
 from loopcaptain.protocol import spec_text, store
@@ -255,14 +259,7 @@ def create_app(
         return repo, manifest, load_loop(repo, loop_id, process_alive=bool(process and process.alive))
 
     def all_views() -> list[LoopView]:
-        views = []
-        cfg = config()
-        for repo in find_repos(cfg):
-            for home, loop_id in loops_of(repo):
-                process = steer.process(home, loop_id)
-                view = load_loop(home, loop_id, process_alive=bool(process and process.alive))
-                views.append(replace(view, hidden=put_aside(cfg, home, loop_id)))
-        return views
+        return views_as_shown(config(), steer)
 
     def same_id_elsewhere(repo_key: str, loop_id: str) -> tuple[str, ...]:
         """The other watched repositories that have a loop with this id, by their keys."""
@@ -905,4 +902,34 @@ def serve(port: int, session: Session) -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     hosts = frozenset({f"{HOST}:{port}", f"localhost:{port}"})
-    uvicorn.run(create_app(allowed_hosts=hosts, session=session), host=HOST, port=port, log_level="warning")
+    runner = Runner()
+    # Beside the board, never in a request: it sends only where the config names an address.
+    notifier = Notifier(
+        lambda at: views_as_shown(load_config(), runner, at),
+        lambda: read_settings(own_config()),
+        base=f"http://{HOST}:{port}",
+    )
+    notifier.start()
+    taken: list[int] = []
+
+    def ended(signum: int, frame: object) -> None:
+        taken.append(signum)
+        raise SystemExit(128 + signum)
+
+    # The server hands a signal that ended it back to the handler that was there before, which
+    # for SIGTERM ends the process on the spot: with this one the lines below still run.
+    main = threading.current_thread() is threading.main_thread()
+    before = signal.signal(signal.SIGTERM, ended) if main else None
+    try:
+        uvicorn.run(
+            create_app(runner=runner, allowed_hosts=hosts, session=session),
+            host=HOST,
+            port=port,
+            log_level="warning",
+        )
+    finally:
+        notifier.stop()
+        if main:
+            signal.signal(signal.SIGTERM, before)
+        if taken:
+            signal.raise_signal(taken[0])  # and ends as a process that was ended by it
