@@ -30,6 +30,8 @@ log = logging.getLogger("loopcaptain.far_end")
 VERSION = 1
 #: The most lines one delivery takes: a person sends a handful between two turns.
 MAX_ENTRIES = 1000
+#: The most log text one reply carries, over all loops; what is left over comes with the next turns.
+LOG_BYTES_A_TURN = 16_000_000
 #: The most named files' text one reply carries; what is left over comes with the next turn.
 MAX_FILES_BYTES = 8_000_000
 
@@ -69,6 +71,7 @@ def pull(have: object, have_files: object) -> dict[str, Any]:
     if not isinstance(have, Mapping) or not isinstance(have_files, Mapping):
         raise StoreError("`have` and `have_files` are objects, by repository key")
     runner = Runner()
+    budget = [LOG_BYTES_A_TURN]
     repos = []
     for repo in find_repos(load_config()):
         held = have.get(repo.key)
@@ -76,7 +79,8 @@ def pull(have: object, have_files: object) -> dict[str, Any]:
         files = have_files.get(repo.key)
         files = files if isinstance(files, Mapping) else {}
         loops = [
-            loop_reply(home, loop_id, held.get(loop_id), files, runner) for home, loop_id in loops_of(repo)
+            loop_reply(home, loop_id, held.get(loop_id), files, runner, budget)
+            for home, loop_id in loops_of(repo)
         ]
         repos.append({"key": repo.key, "loops": loops})
     return {"now": now().isoformat(), "repos": repos}
@@ -132,7 +136,7 @@ def end(key: object, loop_id: object) -> dict[str, Any]:
 
 
 def loop_reply(
-    repo: Repo, loop_id: str, held: object, held_files: Mapping[Any, Any], runner: Runner
+    repo: Repo, loop_id: str, held: object, held_files: Mapping[Any, Any], runner: Runner, budget: list[int]
 ) -> dict[str, Any]:
     """One loop's files and what only its machine knows; a loop that cannot be read is named with
     the reason, and the others are still sent."""
@@ -144,7 +148,7 @@ def loop_reply(
             "path": str(repo.path),
             "branch": git_branch(repo.path),
             "manifest": store.read_bounded(folder / MANIFEST_FILE, store.MAX_MANIFEST_BYTES),
-            "events": tail(text_of(repo, loop_id, EVENTS_FILE), held),
+            "events": tail(text_of(repo, loop_id, EVENTS_FILE), held, budget),
             "inbox": text_of(repo, loop_id, INBOX_FILE),
             "untrusted": (
                 None if read_board_keys() is None else sorted(untrusted_ids(inbox, loop_id, folder))
@@ -176,7 +180,7 @@ def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any]) -> dict[st
         try:
             target = inside(repo.path, named)
             relative = target.relative_to(root)
-            if relative.parts[0] == FOLDER:
+            if relative.parts[0].lower() == FOLDER:
                 continue  # a loop's own files travel as the loop, never as a named file
             _, data = read_bounded(repo.path, target)
             text = data.decode("utf-8") if data is not None else None
@@ -203,20 +207,29 @@ def text_of(repo: Repo, loop_id: str, name: str) -> str:
     return text[: text.rfind("\n") + 1]
 
 
-def tail(text: str, held: object) -> dict[str, Any]:
+def tail(text: str, held: object, budget: list[int]) -> dict[str, Any]:
     """What follows the bytes the asking machine holds, where the log still starts with them;
-    else the whole log, from 0."""
+    else the log from 0. No more than `budget` has left for this reply, cut at the end of a line:
+    the rest comes with the next turns, so the first reply of a machine with long logs stays one
+    the asking machine reads."""
     data = text.encode("utf-8")
     size = held.get("size") if isinstance(held, Mapping) else None
-    if (
+    known = (
         isinstance(held, Mapping)
         and isinstance(size, int)
         and not isinstance(size, bool)
         and 0 < size <= len(data)
         and hashlib.sha256(data[:size]).hexdigest() == held.get("sha256")
-    ):
-        return {"from": size, "text": data[size:].decode("utf-8")}
-    return {"from": 0, "text": text}
+    )
+    start = size if known and isinstance(size, int) else 0
+    rest = data[start:]
+    if len(rest) > budget[0]:
+        cut = rest.rfind(b"\n", 0, budget[0]) + 1
+        if cut == 0 and budget[0] == LOG_BYTES_A_TURN:
+            cut = rest.find(b"\n") + 1  # one line longer than a whole reply's share still travels
+        rest = rest[:cut]
+    budget[0] -= len(rest)
+    return {"from": start, "text": rest.decode("utf-8")}
 
 
 def process_of(runner: Runner, repo: Repo, loop_id: str) -> dict[str, Any] | None:

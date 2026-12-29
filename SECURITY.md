@@ -210,8 +210,12 @@ reaches a loop:
     ever run on this machine: the runner refuses a copy whatever route
     asks. Start for a loop on another machine is carried to that machine
     and runs there, the declared command only, and only while it is
-    still the text the person read; a Start that could not be carried
-    within two minutes is dropped. A line for the inbox is signed anew
+    still the text the person read. A Start is sent once: one the
+    machine did not answer is not sent again, since the command may have
+    started, and one that waited two minutes for a sync is not sent at
+    all. The board's note that a file the command names changed covers
+    the copied text files only; a script without a text suffix that
+    changed on the machine is not noticed here. A line for the inbox is signed anew
     on the machine the loop runs on, with that machine's key, and a
     copy's inbox is trusted as that machine judges it.
     A machine you name is one whose loop text you are willing to read

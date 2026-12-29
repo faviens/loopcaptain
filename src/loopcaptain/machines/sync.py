@@ -50,6 +50,10 @@ SAID_CHARS = 300
 PRIVATE_MODE = 0o600
 #: How long a Start or an End waits for a machine that is away before it is dropped.
 REQUEST_KEPT = timedelta(seconds=120)
+#: How long a copy whose loop the machine no longer lists is kept for a line not delivered yet.
+KEPT_UNDELIVERED = timedelta(days=1)
+#: A repository key is a folder name here; no file system takes much more.
+MAX_KEY_CHARS = 100
 
 
 def keep(name: str, heard: Heard) -> Heard:
@@ -70,7 +74,7 @@ def turn(name: str, ask: Ask) -> Heard:
     said = carry(name, ask)
     try:
         request = {"version": VERSION, "do": "pull", "have": have_of(name), "have_files": files_held(name)}
-        reply = ask(name, request)
+        reply = cleaned(ask(name, request))
         if reply.get("ok") is not True:
             raise StoreError(str(reply.get("error") or "the machine refused without a reason")[:SAID_CHARS])
         repos = reply.get("repos")
@@ -84,6 +88,7 @@ def turn(name: str, ask: Ask) -> Heard:
         return keep(name, Heard(before.heard, str(error), before.left_out, told))
     known: dict[str, Mapping[str, Any]] = {}
     left_out: list[str] = []
+    rejected: set[str] = set()
     failed = ""
     for repo in repos:
         key = repo.get("key") if isinstance(repo, dict) else None
@@ -97,12 +102,18 @@ def turn(name: str, ask: Ask) -> Heard:
             if not isinstance(loop_id, str) or not is_slug(loop_id):
                 left_out.append(f"{key}: a loop named {str(loop_id)[:SAID_CHARS]!r}")
                 continue
-            problem = str(loop.get("error") or "") or copied(repos_of(name) / key / FOLDER / loop_id, loop)
-            if problem and "error" not in loop:
+            problem = str(loop.get("error") or "")[:SAID_CHARS]
+            try:
+                problem = problem or copied(repos_of(name) / key / FOLDER / loop_id, loop)
+                if not problem:
+                    named |= files_copied(repos_of(name) / key, loop.get("files"))
+            except (OSError, ValueError) as error:
+                # A name too long, a file where a folder is: this loop is left out, the rest is kept.
+                problem = f"cannot be copied: {error.strerror if isinstance(error, OSError) else error}"
+            if problem and not loop.get("error"):
                 left_out.append(f"{key}/{loop_id}: {problem}")
+                rejected.add(f"{key}/{loop_id}")
                 continue
-            if not problem:
-                named |= files_copied(repos_of(name) / key, loop.get("files"))
             holds, undelivered = delivered(name, ask, key, loop_id, loop) if not problem else ([], "")
             failed = failed or undelivered
             known[f"{key}/{loop_id}"] = {
@@ -115,7 +126,7 @@ def turn(name: str, ask: Ask) -> Heard:
                 "error": problem,
             }
         files_pruned(repos_of(name) / key, named)
-    prune(repos_of(name), known)
+    prune(repos_of(name), {*known, *rejected, *waiting_lines(name, before)})
     return keep(name, Heard(now(), failed, tuple(left_out), known))
 
 
@@ -123,8 +134,8 @@ def carry(name: str, ask: Ask) -> dict[str, dict[str, Any]]:
     """Send the machine every Start and End the person asked for on this board, oldest first, and
     return what it said to each, by `<repository key>/<loop id>`.
 
-    A request the machine answered is gone, whatever it answered. While the machine is away the
-    requests wait, but not for long: a Start that ran hours after it was pressed would start
+    Each request is sent once, whatever becomes of it. One that waited longer than `REQUEST_KEPT`
+    for a sync to run is not sent at all: a Start that ran hours after it was pressed would start
     something nobody is looking at."""
     results: dict[str, dict[str, Any]] = {}
     for path in sorted(requests_of(name).glob("*.json")):
@@ -145,13 +156,16 @@ def carry(name: str, ask: Ask) -> dict[str, dict[str, Any]]:
             results[where] = {"do": do, "ok": False, "text": late, "at": at.isoformat()}
             continue
         request = {"version": VERSION, "do": do, "key": key, "loop": loop_id}
-        try:
-            reply = ask(name, {**request, "command": wanted.get("command", "")})
-        except StoreError:
-            break  # the machine is away: this turn's pull says why, and the requests wait
+        # Gone before it is sent, so it is sent once: the machine may start the command and its
+        # answer be lost on the way, and a request sent again would start it again.
         path.unlink(missing_ok=True)
-        text = str(reply.get("said") or reply.get("error") or "")[:SAID_CHARS]
-        results[where] = {"do": do, "ok": reply.get("ok") is True, "text": text, "at": at.isoformat()}
+        try:
+            reply = cleaned(ask(name, {**request, "command": wanted.get("command", "")}))
+            ok, text = reply.get("ok") is True, str(reply.get("said") or reply.get("error") or "")
+        except StoreError as error:
+            again = "Start" if do == "start" else "End"
+            ok, text = False, f"no answer from {name} ({error}); look at the loop, then press {again} again"
+        results[where] = {"do": do, "ok": ok, "text": text[:SAID_CHARS], "at": at.isoformat()}
     return results
 
 
@@ -182,7 +196,7 @@ def delivered(name: str, ask: Ask, key: str, loop_id: str, loop: Mapping[str, An
         return sorted(there), ""
     request = {"version": VERSION, "do": "deliver", "key": key, "loop": loop_id, "entries": waiting}
     try:
-        reply = ask(name, request)
+        reply = cleaned(ask(name, request))
     except StoreError as error:
         return sorted(there), f"{key}/{loop_id}: {len(waiting)} line(s) not delivered: {error}"
     taken = reply.get("held") if reply.get("ok") is True else None
@@ -195,9 +209,40 @@ def delivered(name: str, ask: Ask, key: str, loop_id: str, loop: Mapping[str, An
     return sorted(held), f"{key}/{loop_id}: {len(missing)} line(s) not delivered: {why}" if missing else ""
 
 
+def cleaned(value: Any) -> Any:
+    """A machine's reply with every text made one that can be written and shown: a character that
+    is half of a pair, which JSON can carry and no file can hold, becomes a question mark."""
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {cleaned(key): cleaned(inner) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [cleaned(inner) for inner in value]
+    return value
+
+
+def waiting_lines(name: str, before: Heard) -> set[str]:
+    """The copied loops, as `<repository key>/<loop id>`, whose inbox holds a line written in the
+    last day that the machine did not hold when it last answered: an answer or a stop that still
+    has to be delivered. Such a copy stays although the machine did not list the loop this turn,
+    which a folder that was unreadable for a moment also causes."""
+    found: set[str] = set()
+    for inbox in repos_of(name).glob(f"*/{FOLDER}/*/{INBOX_FILE}"):
+        key, loop_id = inbox.parent.parent.parent.name, inbox.parent.name
+        try:
+            fresh = now().timestamp() - inbox.stat().st_mtime < KEPT_UNDELIVERED.total_seconds()
+            ours = lines_of(inbox.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        held = before.loop(key, loop_id).get("held")
+        if fresh and set(ours) - set(held if isinstance(held, list) else []):
+            found.add(f"{key}/{loop_id}")
+    return found
+
+
 def is_key(key: str) -> bool:
     """Whether a repository key from a machine can name a folder of its own inside the copy."""
-    return key == safe_key(key) and key.strip(".") != ""
+    return key == safe_key(key) and key.strip(".") != "" and len(key) <= MAX_KEY_CHARS
 
 
 def have_of(name: str) -> dict[str, dict[str, dict[str, Any]]]:
@@ -221,7 +266,7 @@ def named_file(root: Path, name: object) -> Path | None:
         return None
     path = PurePosixPath(name)
     parts = path.parts
-    if path.is_absolute() or ".." in parts or not parts or parts[0] == FOLDER:
+    if path.is_absolute() or ".." in parts or not parts or parts[0].lower() == FOLDER or "\0" in name:
         return None
     if any(is_private(part) for part in parts) or path.suffix.lower() not in TEXT_SUFFIXES:
         return None
@@ -254,7 +299,7 @@ def copied_files(root: Path) -> list[Path]:
     return sorted(
         path
         for path in root.rglob("*")
-        if path.is_file() and not path.is_symlink() and path.relative_to(root).parts[0] != FOLDER
+        if path.is_file() and not path.is_symlink() and path.relative_to(root).parts[0].lower() != FOLDER
     )
 
 
@@ -278,7 +323,7 @@ def files_pruned(root: Path, named: set[str]) -> None:
         if path.relative_to(root).as_posix() not in named:
             path.unlink(missing_ok=True)
     for folder in sorted((path for path in root.rglob("*") if path.is_dir()), reverse=True):
-        if folder.relative_to(root).parts[0] != FOLDER and not any(folder.iterdir()):
+        if folder.relative_to(root).parts[0].lower() != FOLDER and not any(folder.iterdir()):
             folder.rmdir()
 
 
@@ -350,7 +395,7 @@ def merge_lines(path: Path, theirs: str) -> None:
         append_text(path, "".join(f"{line}\n" for line in fresh))
 
 
-def prune(root: Path, known: Mapping[str, object]) -> None:
+def prune(root: Path, known: set[str]) -> None:
     """Take out of the copy every loop and repository the machine no longer lists."""
     for folder in sorted(root.glob(f"*/{FOLDER}/*")):
         if f"{folder.parent.parent.name}/{folder.name}" not in known:

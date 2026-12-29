@@ -168,9 +168,19 @@ See proposal.md, Why. What shapes the approach:
 - [The other machine runs an older `loopcaptain` without `far-end`] →
   the turn fails with "install loopcaptain X or later there", shown on
   the first page.
-- [Start arrives late or twice] → a request is deleted when the machine
-  has answered it; the machine refuses a start while its process is
-  alive.
+- [Start arrives late or twice] → a request is deleted before it is
+  sent, so it is sent once: a reply lost on the way must not run the
+  command a second time. The page then says to look at the loop and
+  press Start again. A request that waited two minutes for a sync is
+  dropped unsent.
+- [A machine's first reply holds every log in full] → one reply carries
+  at most 16 MB of log text over all loops, cut at a line; the rest
+  follows with the next turns.
+- [A machine stops listing a loop for one turn] → a copy whose inbox
+  holds a line of the last day that was not delivered is kept.
+- [The board's "changed since the last start" note] → it covers the
+  copied text files only; the far end compares the command text and not
+  the files, which is said in `SECURITY.md`.
 - [A compromised machine sends hostile loop files] → the same position
   as a hostile watched repository: text is shown, nothing of it runs
   locally, and no name from it leaves the copy's folder.

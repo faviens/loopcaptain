@@ -310,7 +310,7 @@
       <p class="grey">It runs as {{ command.argv|length }} argument{{ '' if command.argv|length == 1 else 's' }}, without a shell:</p>
       <ol class="args">{% for argument in command.argv %}<li><code>{{ argument }}</code></li>{% endfor %}</ol>
       {% endif %}
-      <p class="grey">This command comes from this repository's <code>loop.json</code>, not from the board. {% if view.repo.machine %}It runs on {{ view.repo.machine }}, in the loop's repository there, with your rights on that machine.{% else %}It runs here with your rights.{% endif %}</p>
+      <p class="grey">This command comes from this repository's <code>loop.json</code>, not from the board. {% if view.repo.machine %}It runs on {{ view.repo.machine }}, in the loop's repository there, with your rights on that machine. What the board shows of its files is the copy of the last sync.{% else %}It runs here with your rights.{% endif %}</p>
       {% if changed_files %}<p class="flash warn" role="status">Changed since the board last started this command: {% for name in changed_files %}<a href="{{ url_for('loop_file', repo_key=view.repo.key, loop_id=view.loop_id) }}?path={{ name|urlencode }}">{{ name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Read {{ 'it' if changed_files|length == 1 else 'them' }} before you press Start.</p>{% endif %}
       {% if not confirmed and not command.problem %}<label class="tick"><input type="checkbox" name="confirm" value="yes" required> I have read the command and want it run</label>{% endif %}
       {% if state.stop_requested %}<p class="flash warn" role="status">A Stop is waiting in this loop's inbox. A loop that listens reads it when it starts and ends at once, without a round.</p>{% endif %}

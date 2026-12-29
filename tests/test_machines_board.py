@@ -343,3 +343,16 @@ def test_a_file_a_loop_on_another_machine_names_opens_on_the_board(far: Far, tmp
     page = client.get(f"/loop/{COPY}/scan/file", params={"path": "plan.md"})
 
     assert page.status_code == 200 and "The plan of the far loop" in page.text
+
+
+@pytest.mark.parametrize("pid", [float("inf"), 1e999, -5, True, "12", None, 2**40])
+def test_a_process_report_that_is_no_process_reads_as_none(far: Far, tmp_path: Path, pid: object) -> None:
+    turn("far", far.ask)
+    (repo,) = find_repos(load_config())
+    process = {"pid": pid, "command": "run", "started": now().isoformat(), "alive": True, "confirmed": True}
+    path = folder_of("far") / "machine.json"
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    kept["loops"] = {"some-repo/scan": {"process": process}}
+    path.write_text(json.dumps(kept), encoding="utf-8")
+
+    assert Runner(tmp_path / "near-state").process(repo, "scan") is None

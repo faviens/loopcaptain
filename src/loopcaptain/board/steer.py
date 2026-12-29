@@ -241,14 +241,17 @@ def process_there(repo: Repo, loop_id: str) -> Process | None:
     try:
         if not isinstance(told, dict):
             return None
+        pid = told["pid"]
+        if not isinstance(pid, int) or isinstance(pid, bool) or not 1 < pid < MAX_PID:
+            raise ValueError(f"{pid!r} is no pid")
         return Process(
-            int(told["pid"]),
+            pid,
             str(told["command"]),
             datetime.fromisoformat(str(told["started"])),
             told.get("alive") is True,
             confirmed=told.get("confirmed") is True,
         )
-    except (KeyError, ValueError, TypeError) as error:
+    except (KeyError, ValueError, TypeError, OverflowError) as error:
         log.warning("unreadable process of %s on %s: %s", loop_id, repo.machine, error)
         return None
 

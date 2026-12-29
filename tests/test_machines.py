@@ -15,7 +15,7 @@ from loopcaptain.board.copies import folder_of, heard_of, requests_of
 from loopcaptain.board.discover import Repo, find_repos, load_config, named_machines
 from loopcaptain.board.steer import ask_there, waiting_there
 from loopcaptain.cli import main
-from loopcaptain.machines import sync
+from loopcaptain.machines import far_end, sync
 from loopcaptain.machines.far_end import VERSION
 from loopcaptain.machines.names import edit_machines
 from loopcaptain.machines.sync import run_far, ssh_argv, turn
@@ -374,16 +374,16 @@ def test_a_refusal_of_the_machine_is_kept_for_the_page(sleeper: Repo, far: Far) 
     assert told["last"]["ok"] is False and "changed" in told["last"]["text"] and told["process"] is None
 
 
-def test_a_start_waits_while_the_machine_is_away_and_what_was_last_said_is_kept(
-    sleeper: Repo, far: Far
-) -> None:
-    ask_there(sleeper, "scan", "start", "another command")
-    turn("far", far.ask)
+def test_a_start_the_machine_did_not_answer_is_not_sent_a_second_time(sleeper: Repo, far: Far) -> None:
+    """The machine may have started the command although its answer was lost: asking again would
+    run it again."""
     ask_there(sleeper, "scan", "start", SLEEP)
 
     told = turn("far", away).loop("some-repo", "scan")
 
-    assert waiting_there(sleeper, "scan") == "start" and "changed" in told["last"]["text"]
+    assert waiting_there(sleeper, "scan") == ""
+    assert told["last"]["ok"] is False and "press Start again" in told["last"]["text"]
+    assert turn("far", far.ask).loop("some-repo", "scan")["process"] is None
 
 
 def test_a_start_that_waited_two_minutes_is_dropped_and_said_so(sleeper: Repo, far: Far) -> None:
@@ -408,6 +408,85 @@ def test_a_request_file_that_cannot_be_read_is_dropped(sleeper: Repo, far: Far) 
     turn("far", far.ask)
 
     assert not list(requests_of("far").glob("*.json"))
+
+
+# ---- a machine that sends what cannot be kept ----
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        hostile(manifest="a lone surrogate \ud800"),
+        hostile(key="k" * 300),
+        hostile(files={"names": ["a.md", "a.md/b.md"], "texts": {"a.md": "x", "a.md/b.md": "y"}}),
+        hostile(files={"names": ["a\0.md"], "texts": {"a\0.md": "x"}}),
+        hostile(files={"names": [".LOOPS/scan/loop.json"], "texts": {".LOOPS/scan/loop.json": "planted"}}),
+        lambda name, request: {"ok": False, "error": "a lone surrogate \ud800"},
+        lambda name, request: {
+            "ok": True,
+            "repos": [{"key": "some-repo", "loops": [{"id": "scan", "error": 7}]}],
+        },
+    ],
+)
+def test_no_reply_of_a_machine_makes_a_turn_raise(near: Path, reply: Ask) -> None:
+    heard = turn("far", reply)
+
+    assert heard_of("far") == heard
+    assert not [
+        path for path in folder_of("far").rglob("*") if path.is_file() and b"planted" in path.read_bytes()
+    ]
+
+
+def test_an_answer_not_delivered_yet_outlives_a_turn_that_lists_no_loop(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    sent = answered_here()
+
+    turn("far", lambda name, request: {"ok": True, "repos": []})
+    turn("far", far.ask)
+
+    assert [line["id"] for line in inbox_there(far, scan)] == [sent]
+
+
+def test_a_loop_whose_reply_cannot_be_copied_keeps_its_copy(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+
+    turn("far", hostile(events="no object"))
+
+    assert copy_of().is_dir()
+
+
+def test_a_log_longer_than_one_reply_carries_arrives_over_several_turns(
+    scan: Path, far: Far, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(far_end, "LOG_BYTES_A_TURN", 400)
+    whole = there(scan, "events.jsonl").read_bytes()
+    assert len(whole) > 900
+
+    sizes = []
+    for _ in range(6):
+        turn("far", far.ask)
+        sizes.append((copy_of() / "events.jsonl").stat().st_size)
+
+    assert sizes[0] < len(whole) and sizes[-1] == len(whole) and sizes == sorted(sizes)
+    assert (copy_of() / "events.jsonl").read_bytes() == whole
+
+
+def test_the_sync_goes_on_when_one_machines_turn_raises(
+    near: Path, far: Far, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    near.write_text("machines:\n  - broken\n  - far\n", encoding="utf-8")
+
+    def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        if name == "broken":
+            raise RuntimeError("nobody foresaw this")
+        return far.ask(name, request)
+
+    monkeypatch.setattr(sync, "over_ssh", ask)
+
+    assert main(["machines", "sync", "--once"]) == 0
+
+    said = capsys.readouterr()
+    assert "far: 1 loop" in said.out and "broken" in said.err and "nobody foresaw this" in said.err
 
 
 # ---- over ssh ----

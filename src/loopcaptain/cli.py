@@ -846,7 +846,14 @@ def run_machines(args: argparse.Namespace) -> int:
     try:
         while True:
             for name in named_machines():  # read anew: a machine added meanwhile is asked from the next turn
-                heard = sync.turn(name, lambda machine, request: sync.over_ssh(machine, request))
+                try:
+                    heard = sync.turn(name, lambda machine, request: sync.over_ssh(machine, request))
+                except Exception as error:
+                    # The boundary of one machine: whatever its reply makes a turn raise, the
+                    # others are still asked, and this one again at the next turn.
+                    why = f"{type(error).__name__}: {error}"
+                    sys.stderr.write(f"loopcaptain: {name}: this turn failed: {why}\n")
+                    continue
                 stands = (heard.error, heard.loops, len(heard.left_out))
                 if said.get(name) != stands:  # a line when something changed, not one per turn
                     said[name] = stands
