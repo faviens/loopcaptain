@@ -48,7 +48,7 @@
 
 ## 7. Seen for real
 
-- [ ] 7.1 Run a far end on this machine through `ssh localhost`, or a stand-in transport where no `ssh` server runs, with the example loop: see it listed with its machine, answer it, start it; note what was and was not seen in `.agent/DEFERRED_VERIFICATION.md`
+- [x] 7.1 Run a far end on this machine through `ssh localhost`, or a stand-in transport where no `ssh` server runs, with the example loop: see it listed with its machine, answer it, start it; note what was and was not seen in `.agent/DEFERRED_VERIFICATION.md`
 
 ## Workflow follow-up
 
