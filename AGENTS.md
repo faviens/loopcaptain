@@ -20,6 +20,7 @@ never imports this repository.
 | Change an MCP tool | [src/loopcaptain/mcp_server/AGENTS.md](src/loopcaptain/mcp_server/AGENTS.md) |
 | Know why it is built this way | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | See what is open | the ledgers in [.agent/](.agent) |
+| See what a change in flight will do | its folder in [openspec/changes/](openspec/changes) |
 
 ---
 
@@ -128,17 +129,30 @@ timed loop of an agent with a Stop hook needs no tool call at all:
    the new address it prints. Its records of started loops live in the
    user's state folder, shared by every checkout; a second board for a
    worktree takes its own `LOOPCAPTAIN_STATE`.
-2. **One milestone.** One logical change, a test that fails without it,
-   `make check`, one commit.
-3. **Show it.** Run the change for real once: `make demo`, `make serve`,
+2. **Describe it.** A change to what the board or the command line does
+   (every `feat`, and a `fix` that changes a requirement) starts as an
+   OpenSpec change, `openspec/changes/<name>/`: `openspec new change
+   <name>`, then `proposal.md`, the requirements under `specs/`,
+   `design.md` where a decision is made, and `tasks.md`. Its issue carries
+   the same text. `make specs` checks it. A `docs`, `test`, `ci`, `chore`
+   or `refactor` commit, and a `fix` that restores what a spec already
+   says, needs none.
+3. **One milestone.** One logical change, a test that fails without it,
+   `make check`, one commit. One task group of `tasks.md` is one commit,
+   and the commit ticks its tasks.
+4. **Show it.** Run the change for real once: `make demo`, `make serve`,
    look at the page or start the live demo loop. Until then it is listed in
    `.agent/DEFERRED_VERIFICATION.md`.
-4. **Route what is not the task.** Anything noticed on the way goes to a
+5. **Route what is not the task.** Anything noticed on the way goes to a
    ledger in `.agent/`, not into this change.
-5. **Integrate.** Up to date with `main`, `make check`, one independent
+6. **Integrate.** Up to date with `main`, `make check`, one independent
    review pass, then at most one recheck. Merge by fast-forward only. Push
    only when the person says so; never force-push.
-6. **Close.** Ledgers updated, worktree clean, branch merged or deleted.
+7. **Close.** The commit that completes an OpenSpec change archives it
+   (`openspec archive <name>`), which moves its requirements into
+   `openspec/specs/`; a decision of its `design.md` that outlives the
+   change gets its section in `docs/ARCHITECTURE.md`. Ledgers updated,
+   worktree clean, branch merged or deleted.
 
 ### Releasing
 
@@ -173,6 +187,8 @@ timed loop of an agent with a Stop hook needs no tool call at all:
 |---|---|
 | What a loop writes and the board reads | `standard/LOOPS.md`, and the models in `src/loopcaptain/protocol/models.py` |
 | Rules, commands, how a change moves | this file |
+| What the board and the command line must do, requirement by requirement | `openspec/specs/`, for every capability a change has touched since the folder exists |
+| A change that is being built: its proposal, requirements, design and open tasks | `openspec/changes/<name>/` |
 | Why it is built the way it is | `docs/ARCHITECTURE.md` |
 | Setup, first run, everyday use | `README.md` |
 | What changed for users | the release notes on GitHub, written from the subjects of `feat`, `fix` and `perf` commits |
@@ -264,6 +280,13 @@ phrase, not the habit: the rule is the text above.
 `make check` is what CI runs: `ruff format --check`, `ruff check`, `mypy`,
 `pytest` with coverage of at least 85 percent. The tests need no network
 and no model.
+
+`make specs` checks every OpenSpec change and spec (`openspec validate
+--all --strict`); CI runs it in a job of its own. It needs the `openspec`
+command line (`npm install -g @fission-ai/openspec`, Node.js 20 or
+later), which `make check` does not. The folder is set up without the
+files of any one agent (`openspec init --tools none`): the steps are the
+ones above, run from the command line.
 
 ### Things that will bite you
 
