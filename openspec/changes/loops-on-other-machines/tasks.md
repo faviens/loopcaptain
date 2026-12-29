@@ -27,11 +27,11 @@
 
 ## 4. Steering reaches the machine
 
-- [ ] 4.1 `store.append_entry` appends a given entry once by id, signed with the local keys; verify a second call adds nothing
-- [ ] 4.2 The far end takes `deliver`; verify the loop there reads the line as signed
-- [ ] 4.3 A turn delivers the lines the machine lacks and appends the lines the copy lacks; verify an answer given while the machine is unreachable arrives once on the next turn
-- [ ] 4.4 A loop's page marks a line that is not delivered yet; verify through the app
-- [ ] 4.5 Run `make check` and `make specs`; all exit 0
+- [x] 4.1 `store.append_entry` appends a given entry once by id, signed with the local keys; verify a second call adds nothing
+- [x] 4.2 The far end takes `deliver`; verify the loop there reads the line as signed
+- [x] 4.3 A turn delivers the lines the machine lacks and appends the lines the copy lacks; verify an answer given while the machine is unreachable arrives once on the next turn
+- [x] 4.4 A loop's page marks a line that is not delivered yet; verify through the app
+- [x] 4.5 Run `make check` and `make specs`; all exit 0
 
 ## 5. Start and End on the machine
 

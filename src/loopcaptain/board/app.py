@@ -52,6 +52,7 @@ from loopcaptain.board.discover import (
     put_aside,
     reason,
     unreadable_folders,
+    untrusted_there,
 )
 from loopcaptain.board.errors import add_error_pages, secured
 from loopcaptain.board.files import TEXT_SUFFIXES, inside, is_named, named_paths, read_bounded
@@ -492,6 +493,7 @@ def create_app(
             "runs_elsewhere": runs_elsewhere(view, steer),
             "same_id": same_id_elsewhere(repo.key, loop_id),
             "signed": inbox_marks(repo, state),
+            "undelivered": undelivered(repo, state),
             "charts": charts_of(state),
             "stuck": no_progress_signs(state),
             "report": validate_loop(repo.path, loop_id),
@@ -809,8 +811,22 @@ def files_of(repo: Repo, manifest: Manifest) -> frozenset[str]:
     return named_paths(records) | frozenset(named_files(repo.path, command.argv)) | own
 
 
+def undelivered(repo: Repo, state: LoopState) -> frozenset[str]:
+    """The inbox entries of a loop on another machine that have not reached that machine yet: the
+    sync carries them on its next turn."""
+    if not repo.machine:
+        return frozenset()
+    held = heard_of(repo.machine).loop(repo.path.name, state.manifest.id).get("held")
+    there = frozenset(held) if isinstance(held, list) else frozenset()
+    return frozenset(item.entry.id for item in state.inbox) - there
+
+
 def inbox_marks(repo: Repo, state: LoopState) -> dict[str, bool | None]:
-    """For each inbox entry, whether this board signed it; None where the board has no key yet."""
+    """For each inbox entry, whether this board signed it; None where the board has no key yet.
+    For a loop on another machine, whether that machine trusts the line."""
+    if repo.machine:
+        doubted = untrusted_there(repo, state.manifest.id)
+        return {item.entry.id: item.entry.id not in doubted for item in state.inbox}
     keys, loop_id = read_board_keys(), state.manifest.id
     folder = store.loop_dir(repo.path, loop_id)
     earlier = earlier_marks(folder)

@@ -237,3 +237,24 @@ def test_start_on_a_loops_page_runs_nothing_on_this_machine(far: Far, tmp_path: 
 
     assert sent.status_code == 303
     assert not (copy_repo() / "started-here").exists() and not (far_repo(far) / "started-here").exists()
+
+
+def test_a_line_that_has_not_reached_the_machine_yet_is_marked(board: TestClient, far: Far) -> None:
+    store.append_inbox(copy_repo(), "scan", "reply", "Go on.", keys=board_keys())
+
+    waiting = board.get(f"/loop/{COPY}/scan?tab=inbox").text
+    turn("far", far.ask)
+    arrived = board.get(f"/loop/{COPY}/scan?tab=inbox").text
+
+    assert "not delivered to far yet" in waiting and "Go on." in waiting
+    assert "not delivered to far yet" not in arrived and "Go on." in arrived
+
+
+def test_an_answer_from_the_board_is_written_into_the_copy(board: TestClient, far: Far) -> None:
+    token = board.app.state.token  # type: ignore[attr-defined]
+
+    sent = board.post(f"/loop/{COPY}/scan/reply", data={"token": token, "text": "Use the second source."})
+
+    assert sent.status_code == 303
+    (entry,) = store.read_inbox(copy_repo(), "scan")[0]
+    assert entry.text == "Use the second source."

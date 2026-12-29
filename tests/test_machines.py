@@ -16,6 +16,8 @@ from loopcaptain.machines import sync
 from loopcaptain.machines.far_end import VERSION
 from loopcaptain.machines.names import edit_machines
 from loopcaptain.machines.sync import run_far, ssh_argv, turn
+from loopcaptain.protocol import store
+from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.store import StoreError
 from tests.conftest import Far
 
@@ -198,6 +200,77 @@ def test_a_reply_that_is_no_list_of_repositories_is_an_error(near: Path) -> None
     heard = turn("far", lambda name, request: {"ok": True, "repos": "none"})
 
     assert "cannot be read" in heard.error
+
+
+# ---- what the person sent ----
+
+
+def answered_here(text: str = "Yes, go on.") -> str:
+    """An answer as this machine's board writes it: into the copy, signed with this machine's key."""
+    return store.append_inbox(copy_of().parents[1], "scan", "reply", text, keys=board_keys()).id
+
+
+def inbox_there(far: Far, scan: Path) -> list[dict[str, Any]]:
+    with far.there():
+        return store.checked(scan, "scan", store.read_inbox(scan, "scan")[0])
+
+
+def test_an_answer_reaches_the_loops_inbox_on_its_machine_once_and_signed_there(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    sent = answered_here()
+
+    turn("far", far.ask)
+    turn("far", far.ask)
+
+    (line,) = inbox_there(far, scan)
+    assert (line["id"], line["text"], line["signed"]) == (sent, "Yes, go on.", True)
+    assert heard_of("far").loop("some-repo", "scan")["held"] == [sent]
+    assert len(store.read_inbox(copy_of().parents[1], "scan")[0]) == 1
+
+
+def test_an_answer_given_while_the_machine_is_away_arrives_when_it_answers_again(
+    scan: Path, far: Far
+) -> None:
+    turn("far", far.ask)
+    sent = answered_here()
+
+    def away(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        raise StoreError("Connection refused")
+
+    turn("far", away)
+    assert inbox_there(far, scan) == [] and sent not in heard_of("far").loop("some-repo", "scan").get(
+        "held", []
+    )
+
+    turn("far", far.ask)
+
+    assert [line["id"] for line in inbox_there(far, scan)] == [sent]
+
+
+def test_a_line_written_on_the_machine_comes_into_the_copy_once(scan: Path, far: Far) -> None:
+    with far.there():
+        there = store.append_inbox(scan, "scan", "stop", keys=board_keys()).id
+
+    turn("far", far.ask)
+    turn("far", far.ask)
+
+    assert [entry.id for entry in store.read_inbox(copy_of().parents[1], "scan")[0]] == [there]
+
+
+def test_a_delivery_that_fails_is_named_and_tried_again(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    sent = answered_here()
+
+    def no_delivery(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        if request["do"] == "deliver":
+            raise StoreError("the line broke")
+        return far.ask(name, request)
+
+    heard = turn("far", no_delivery)
+
+    assert "the line broke" in heard.error and heard.heard is not None
+    assert sent not in heard.loop("some-repo", "scan")["held"]
+    assert turn("far", far.ask).error == "" and [line["id"] for line in inbox_there(far, scan)] == [sent]
 
 
 # ---- over ssh ----

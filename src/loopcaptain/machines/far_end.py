@@ -12,17 +12,19 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from loopcaptain.board.discover import Repo, find_repos, git_branch, load_config, loops_of, reason
+from loopcaptain.board.discover import Repo, find_repo, find_repos, git_branch, load_config, loops_of, reason
 from loopcaptain.board.steer import Runner
 from loopcaptain.protocol import store
 from loopcaptain.protocol.models import EVENTS_FILE, INBOX_FILE, MANIFEST_FILE, now
-from loopcaptain.protocol.signing import read_board_keys, untrusted_ids
+from loopcaptain.protocol.signing import board_keys, read_board_keys, untrusted_ids
 from loopcaptain.protocol.store import StoreError
 
 log = logging.getLogger("loopcaptain.far_end")
 
 #: The version of the requests and replies. A sync that speaks another is told so in words.
 VERSION = 1
+#: The most lines one delivery takes: a person sends a handful between two turns.
+MAX_ENTRIES = 1000
 
 
 def answer(request: object) -> dict[str, Any]:
@@ -44,6 +46,8 @@ def answered(request: object) -> dict[str, Any]:
     asked = request.get("do")
     if asked == "pull":
         return pull(request.get("have", {}))
+    if asked == "deliver":
+        return deliver(request.get("key"), request.get("loop"), request.get("entries"))
     raise StoreError(f"this machine's loopcaptain does not know the request {asked!r}")
 
 
@@ -60,6 +64,36 @@ def pull(have: object) -> dict[str, Any]:
         loops = [loop_reply(home, loop_id, held.get(loop_id), runner) for home, loop_id in loops_of(repo)]
         repos.append({"key": repo.key, "loops": loops})
     return {"now": now().isoformat(), "repos": repos}
+
+
+def watched_loop(key: object, loop_id: object) -> Repo:
+    """The repository of a loop this machine handed out under that key and id. Only a loop of a
+    watched repository is reached, as on this machine's own board; no request names a folder."""
+    found = (
+        find_repo(load_config(), key, loop_id) if isinstance(key, str) and isinstance(loop_id, str) else None
+    )
+    if found is None:
+        raise StoreError(f"this machine watches no loop {str(loop_id)[:80]!r} in {str(key)[:80]!r}")
+    return found
+
+
+def deliver(key: object, loop_id: object, entries: object) -> dict[str, Any]:
+    """Put what the person sent from another machine's board into the loop's inbox, each line
+    once, signed with this machine's key. `held` names the lines the inbox holds after it."""
+    if not isinstance(entries, list):
+        raise StoreError("`entries` is the list of inbox lines to deliver")
+    repo = watched_loop(key, loop_id)
+    keys = board_keys()
+    held: list[str] = []
+    refused: list[dict[str, str]] = []
+    for given in entries[:MAX_ENTRIES]:
+        ident = str(given.get("id") or "") if isinstance(given, dict) else ""
+        try:
+            store.append_entry(repo.path, str(loop_id), given, keys)
+            held.append(ident)
+        except StoreError as error:
+            refused.append({"id": ident, "error": str(error)})
+    return {"held": held, "refused": refused}
 
 
 def loop_reply(repo: Repo, loop_id: str, held: object, runner: Runner) -> dict[str, Any]:

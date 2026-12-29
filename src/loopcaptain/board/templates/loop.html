@@ -195,7 +195,7 @@
     <td class="num">{{ item.entry.ts|stamp }}<span class="grey"> · {{ item.entry.ts|ago }}</span></td>
     <td><span class="st">{{ item.entry.kind }}</span></td>
     <td class="sum">{{ item.entry.text or said_without_text[item.entry.kind] }}{% if item.entry.choice %} <span class="grey">(picked option {{ item.entry.choice }})</span>{% endif %}{% if item.entry.round %} <span class="grey">· round {{ item.entry.round }}</span>{% endif %}</td>
-    <td>{% if item.read %}<span class="st ok"><i class="mark ok"></i>taken</span>{% else %}<span class="st"><i class="mark"></i>not yet</span>{% endif %}</td>
+    <td>{% if item.read %}<span class="st ok"><i class="mark ok"></i>taken</span>{% elif item.entry.id in undelivered %}<span class="st"><i class="mark"></i>not delivered to {{ view.repo.machine }} yet</span>{% else %}<span class="st"><i class="mark"></i>not yet</span>{% endif %}</td>
     <td>{% if mark is true %}this board{% elif mark is false %}<b class="bad">not from the board</b>{% else %}<span class="grey">unknown</span>{% endif %}</td>
   </tr>
   {% endfor %}

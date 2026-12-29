@@ -64,7 +64,7 @@ def turn(name: str, ask: Ask) -> Heard:
     refuses, keeps its copy and its last answer, with the reason beside them."""
     before = heard_of(name)
     try:
-        reply = ask(name, {"version": VERSION, "do": "pull", "have": held(name)})
+        reply = ask(name, {"version": VERSION, "do": "pull", "have": have_of(name)})
         if reply.get("ok") is not True:
             raise StoreError(str(reply.get("error") or "the machine refused without a reason")[:SAID_CHARS])
         repos = reply.get("repos")
@@ -74,6 +74,7 @@ def turn(name: str, ask: Ask) -> Heard:
         return keep(name, Heard(before.heard, str(error), before.left_out, before.loops_known))
     known: dict[str, Mapping[str, Any]] = {}
     left_out: list[str] = []
+    failed = ""
     for repo in repos:
         key = repo.get("key") if isinstance(repo, dict) else None
         loops = repo.get("loops") if isinstance(repo, dict) else None
@@ -89,7 +90,10 @@ def turn(name: str, ask: Ask) -> Heard:
             if problem and "error" not in loop:
                 left_out.append(f"{key}/{loop_id}: {problem}")
                 continue
+            holds, undelivered = delivered(name, ask, key, loop_id, loop) if not problem else ([], "")
+            failed = failed or undelivered
             known[f"{key}/{loop_id}"] = {
+                "held": holds,
                 "path": str(loop.get("path") or ""),
                 "branch": str(loop.get("branch") or "")[:SAID_CHARS],
                 "untrusted": loop.get("untrusted") if isinstance(loop.get("untrusted"), list) else None,
@@ -97,7 +101,47 @@ def turn(name: str, ask: Ask) -> Heard:
                 "error": problem,
             }
     prune(repos_of(name), known)
-    return keep(name, Heard(now(), "", tuple(left_out), known))
+    return keep(name, Heard(now(), failed, tuple(left_out), known))
+
+
+def lines_of(text: str) -> dict[str, dict[str, Any]]:
+    """The inbox lines of a text that are objects with an id, by that id."""
+    found: dict[str, dict[str, Any]] = {}
+    for line in text.split("\n"):
+        try:
+            entry = json.loads(line) if line.strip() else None
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            found[entry["id"]] = entry
+    return found
+
+
+def delivered(name: str, ask: Ask, key: str, loop_id: str, loop: Mapping[str, Any]) -> tuple[list[str], str]:
+    """Send the machine every line of the copy's inbox that its own inbox lacks: what the person
+    sent from this board since the last turn. Returns the ids the machine holds after it, and why
+    a line could not be delivered, "" where all were; such a line is tried again next turn."""
+    there = lines_of(str(loop.get("inbox") or ""))
+    try:
+        ours = lines_of((repos_of(name) / key / FOLDER / loop_id / INBOX_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        ours = {}
+    waiting = [entry for ident, entry in ours.items() if ident not in there]
+    if not waiting:
+        return sorted(there), ""
+    request = {"version": VERSION, "do": "deliver", "key": key, "loop": loop_id, "entries": waiting}
+    try:
+        reply = ask(name, request)
+    except StoreError as error:
+        return sorted(there), f"{key}/{loop_id}: {len(waiting)} line(s) not delivered: {error}"
+    taken = reply.get("held") if reply.get("ok") is True else None
+    held = {
+        *there,
+        *(ident for ident in (taken if isinstance(taken, list) else []) if isinstance(ident, str)),
+    }
+    missing = [entry["id"] for entry in waiting if entry["id"] not in held]
+    why = str(reply.get("error") or reply.get("refused") or "the machine did not take them")[:SAID_CHARS]
+    return sorted(held), f"{key}/{loop_id}: {len(missing)} line(s) not delivered: {why}" if missing else ""
 
 
 def is_key(key: str) -> bool:
@@ -105,7 +149,7 @@ def is_key(key: str) -> bool:
     return key == safe_key(key) and key.strip(".") != ""
 
 
-def held(name: str) -> dict[str, dict[str, dict[str, Any]]]:
+def have_of(name: str) -> dict[str, dict[str, dict[str, Any]]]:
     """The size and SHA-256 of each copied log, by repository key and loop id: what `pull` skips."""
     have: dict[str, dict[str, dict[str, Any]]] = {}
     for log_file in sorted(repos_of(name).glob(f"*/{FOLDER}/*/{EVENTS_FILE}")):

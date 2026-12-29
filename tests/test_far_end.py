@@ -159,3 +159,63 @@ def test_the_command_answers_what_is_no_json_with_a_refusal(
     assert main(["far-end"]) == 1
 
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+# ---- what the person sent from another machine's board ----
+
+
+def a_reply(ident: str = "20260101T000000-ab12", **fields: object) -> dict[str, Any]:
+    entry = {"id": ident, "ts": "2026-01-01T00:00:00.000Z", "kind": "reply", "text": "Go on.", "loop": "scan"}
+    return {**entry, **fields}
+
+
+def deliver(*entries: object, key: str = "some-repo", loop: str = "scan") -> dict[str, Any]:
+    return answer({"version": VERSION, "do": "deliver", "key": key, "loop": loop, "entries": list(entries)})
+
+
+def test_a_delivered_line_is_signed_here_so_the_loop_reads_it_as_the_boards(watched: Path) -> None:
+    reply = deliver(a_reply(loop_sig="made-on-the-other-machine", sig="also"))
+
+    assert reply["ok"] is True and reply["held"] == ["20260101T000000-ab12"] and reply["refused"] == []
+    (taken,) = store.taken(watched, "scan")
+    assert (taken["text"], taken["signed"]) == ("Go on.", True)
+
+
+def test_a_line_delivered_twice_is_in_the_inbox_once(watched: Path) -> None:
+    deliver(a_reply())
+
+    again = deliver(a_reply())
+
+    assert again["held"] == ["20260101T000000-ab12"]
+    assert len(store.read_inbox(watched, "scan")[0]) == 1
+
+
+def test_nothing_is_delivered_to_a_loop_this_machine_does_not_watch(watched: Path) -> None:
+    reply = deliver(a_reply(), key="another-repo")
+
+    assert reply["ok"] is False and "watches no loop" in reply["error"]
+    assert store.read_inbox(watched, "scan")[0] == []
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        (a_reply(kind="dance"), "not an inbox line"),
+        (a_reply(loop="other"), "another loop"),
+        (a_reply(loop=None), "another loop"),
+        ("no object", "not an inbox line"),
+    ],
+)
+def test_a_line_that_is_none_for_this_loop_is_refused_and_the_rest_delivered(
+    watched: Path, entry: object, said: str
+) -> None:
+    reply = deliver(entry, a_reply("20260101T000001-cd34"))
+
+    assert reply["held"] == ["20260101T000001-cd34"]
+    assert said in reply["refused"][0]["error"]
+
+
+def test_deliver_without_a_list_of_entries_is_refused(watched: Path) -> None:
+    reply = answer({"version": VERSION, "do": "deliver", "key": "some-repo", "loop": "scan"})
+
+    assert reply["ok"] is False and "entries" in reply["error"]
