@@ -23,7 +23,7 @@ from loopcaptain.protocol import store
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.signing import board_keys
 from loopcaptain.protocol.store import StoreError
-from tests.conftest import Far
+from tests.conftest import Far, name_files
 
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -275,6 +275,52 @@ def test_a_delivery_that_fails_is_named_and_tried_again(scan: Path, far: Far) ->
     assert "the line broke" in heard.error and heard.heard is not None
     assert sent not in heard.loop("some-repo", "scan")["held"]
     assert turn("far", far.ask).error == "" and [line["id"] for line in inbox_there(far, scan)] == [sent]
+
+
+# ---- the files a loop names ----
+
+
+def test_a_file_a_loop_names_is_copied_and_taken_out_when_it_is_gone(scan: Path, far: Far) -> None:
+    (scan / "notes").mkdir()
+    (scan / "notes" / "plan.md").write_text("# The plan\n", encoding="utf-8")
+    name_files(scan, "notes/plan.md")
+    copied = copy_of().parents[1] / "notes" / "plan.md"
+
+    turn("far", far.ask)
+    assert copied.read_text(encoding="utf-8") == "# The plan\n"
+    turn("far", far.ask)
+    assert copied.read_text(encoding="utf-8") == "# The plan\n"
+
+    (scan / "notes" / "plan.md").unlink()
+    turn("far", far.ask)
+
+    assert not copied.exists() and not copied.parent.exists() and copy_of().is_dir()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../../../outside.md",
+        "/absolute.md",
+        ".loops/planted/loop.json",
+        ".env",
+        "tool.bin",
+        "a/../../b.md",
+        "",
+    ],
+)
+def test_a_file_name_from_a_machine_that_would_leave_the_copy_is_not_written(near: Path, path: str) -> None:
+    files = {"names": [path], "texts": {path: "planted"}}
+
+    turn("far", hostile(manifest='{"protocol": 1}', files=files))
+
+    root = folder_of("far")
+    written = sorted(str(found.relative_to(root)) for found in root.rglob("*") if found.is_file())
+    loop = "repos/some-repo/.loops/scan"
+    assert written == ["machine.json", f"{loop}/events.jsonl", f"{loop}/loop.json"]
+    assert not [
+        found for found in near.parent.rglob("*") if found.is_file() and found.read_bytes() == b"planted"
+    ]
 
 
 # ---- start and end ----

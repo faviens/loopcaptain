@@ -19,7 +19,7 @@ from loopcaptain.protocol import store
 from loopcaptain.protocol.models import now
 from loopcaptain.protocol.signing import board_keys, loop_key_file
 from loopcaptain.protocol.store import StoreError
-from tests.conftest import Far
+from tests.conftest import Far, name_files
 
 COPY = "far.some-repo"
 
@@ -331,3 +331,15 @@ def test_end_is_sent_only_for_a_process_the_machine_reports_alive(startable: Tes
     assert "nothing" in nothing.lower() and "End sent to far" in sent
     (request,) = requests_of("far").glob("*.json")
     assert json.loads(request.read_text(encoding="utf-8"))["do"] == "end"
+
+
+def test_a_file_a_loop_on_another_machine_names_opens_on_the_board(far: Far, tmp_path: Path) -> None:
+    (far_repo(far) / "plan.md").write_text("# The plan of the far loop\n", encoding="utf-8")
+    name_files(far_repo(far), "plan.md")
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}"))
+
+    page = client.get(f"/loop/{COPY}/scan/file", params={"path": "plan.md"})
+
+    assert page.status_code == 200 and "The plan of the far loop" in page.text

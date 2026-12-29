@@ -19,11 +19,12 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from loopcaptain.board.copies import HEARD_FILE, Heard, folder_of, heard_of, repos_of, requests_of
 from loopcaptain.board.discover import safe_key
+from loopcaptain.board.files import TEXT_SUFFIXES, is_private
 from loopcaptain.board.steer import private_folder, write_private
 from loopcaptain.machines.far_end import VERSION
 from loopcaptain.protocol.models import EVENTS_FILE, FOLDER, INBOX_FILE, MANIFEST_FILE, is_slug, now
@@ -68,7 +69,8 @@ def turn(name: str, ask: Ask) -> Heard:
     before = heard_of(name)
     said = carry(name, ask)
     try:
-        reply = ask(name, {"version": VERSION, "do": "pull", "have": have_of(name)})
+        request = {"version": VERSION, "do": "pull", "have": have_of(name), "have_files": files_held(name)}
+        reply = ask(name, request)
         if reply.get("ok") is not True:
             raise StoreError(str(reply.get("error") or "the machine refused without a reason")[:SAID_CHARS])
         repos = reply.get("repos")
@@ -89,6 +91,7 @@ def turn(name: str, ask: Ask) -> Heard:
         if not isinstance(key, str) or not is_key(key) or not isinstance(loops, list):
             left_out.append(f"a repository named {str(key)[:SAID_CHARS]!r}")
             continue
+        named: set[str] = set()
         for loop in loops:
             loop_id = loop.get("id") if isinstance(loop, dict) else None
             if not isinstance(loop_id, str) or not is_slug(loop_id):
@@ -98,6 +101,8 @@ def turn(name: str, ask: Ask) -> Heard:
             if problem and "error" not in loop:
                 left_out.append(f"{key}/{loop_id}: {problem}")
                 continue
+            if not problem:
+                named |= files_copied(repos_of(name) / key, loop.get("files"))
             holds, undelivered = delivered(name, ask, key, loop_id, loop) if not problem else ([], "")
             failed = failed or undelivered
             known[f"{key}/{loop_id}"] = {
@@ -109,6 +114,7 @@ def turn(name: str, ask: Ask) -> Heard:
                 "process": loop.get("process") if isinstance(loop.get("process"), dict) else None,
                 "error": problem,
             }
+        files_pruned(repos_of(name) / key, named)
     prune(repos_of(name), known)
     return keep(name, Heard(now(), failed, tuple(left_out), known))
 
@@ -205,6 +211,75 @@ def have_of(name: str) -> dict[str, dict[str, dict[str, Any]]]:
         loop, key = log_file.parent.name, log_file.parent.parent.parent.name
         have.setdefault(key, {})[loop] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     return have
+
+
+def named_file(root: Path, name: object) -> Path | None:
+    """The place in a copied repository for a file a machine says a loop names, or None where the
+    name is not one this board would show or would not stay inside the copy: an absolute path, a
+    step upwards, a loop folder, a private name, a file that is no text."""
+    if not isinstance(name, str) or not name:
+        return None
+    path = PurePosixPath(name)
+    parts = path.parts
+    if path.is_absolute() or ".." in parts or not parts or parts[0] == FOLDER:
+        return None
+    if any(is_private(part) for part in parts) or path.suffix.lower() not in TEXT_SUFFIXES:
+        return None
+    target = root.joinpath(*parts)
+    try:
+        inside = target.parent.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return None
+    return target if inside and not target.is_symlink() else None
+
+
+def files_copied(root: Path, files: object) -> set[str]:
+    """Write the named files a machine sent into the copied repository; returns the names of all
+    the files the loop names there, sent this turn or held from an earlier one."""
+    names = files.get("names") if isinstance(files, dict) else None
+    texts = files.get("texts") if isinstance(files, dict) else None
+    kept = {name for name in (names if isinstance(names, list) else []) if named_file(root, name)}
+    for name, text in (texts if isinstance(texts, dict) else {}).items():
+        target = named_file(root, name)
+        if target is None or name not in kept or not isinstance(text, str):
+            continue
+        if not same_text(target, text):
+            private_folder(target.parent)
+            write_private(target, text)
+    return kept
+
+
+def copied_files(root: Path) -> list[Path]:
+    """The named files a copied repository holds: every file outside its loops' folders."""
+    return sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file() and not path.is_symlink() and path.relative_to(root).parts[0] != FOLDER
+    )
+
+
+def files_held(name: str) -> dict[str, dict[str, str]]:
+    """The SHA-256 of each copied named file, by repository key and path: what `pull` skips."""
+    held: dict[str, dict[str, str]] = {}
+    for repo in sorted(repos_of(name).glob("*")):
+        for path in copied_files(repo):
+            try:
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+            held.setdefault(repo.name, {})[path.relative_to(repo).as_posix()] = digest
+    return held
+
+
+def files_pruned(root: Path, named: set[str]) -> None:
+    """Take out of a copied repository every file no loop names there any more, and the folders
+    that emptied."""
+    for path in copied_files(root):
+        if path.relative_to(root).as_posix() not in named:
+            path.unlink(missing_ok=True)
+    for folder in sorted((path for path in root.rglob("*") if path.is_dir()), reverse=True):
+        if folder.relative_to(root).parts[0] != FOLDER and not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def copied(folder: Path, loop: Mapping[str, Any]) -> str:

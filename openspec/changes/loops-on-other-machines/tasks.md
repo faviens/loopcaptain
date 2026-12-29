@@ -42,9 +42,9 @@
 
 ## 6. The files a loop names
 
-- [ ] 6.1 `pull` returns the named files the machine's board would show, skipping those the request has by hash; verify a private name is never sent
-- [ ] 6.2 A turn writes them into the copy through the `inside` check and removes those gone; verify the file page opens one
-- [ ] 6.3 Run `make check` and `make specs`; all exit 0
+- [x] 6.1 `pull` returns the named files the machine's board would show, skipping those the request has by hash; verify a private name is never sent
+- [x] 6.2 A turn writes them into the copy through the `inside` check and removes those gone; verify the file page opens one
+- [x] 6.3 Run `make check` and `make specs`; all exit 0
 
 ## 7. Seen for real
 

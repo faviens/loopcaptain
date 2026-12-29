@@ -10,12 +10,17 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Mapping
+from pathlib import PurePosixPath
 from typing import Any
 
+from fastapi import HTTPException
+
+from loopcaptain.board.command import named_files, read_command
 from loopcaptain.board.discover import Repo, find_repo, find_repos, git_branch, load_config, loops_of, reason
+from loopcaptain.board.files import TEXT_SUFFIXES, inside, named_paths, read_bounded
 from loopcaptain.board.steer import Runner
 from loopcaptain.protocol import store
-from loopcaptain.protocol.models import EVENTS_FILE, INBOX_FILE, MANIFEST_FILE, now
+from loopcaptain.protocol.models import EVENTS_FILE, FOLDER, INBOX_FILE, MANIFEST_FILE, now
 from loopcaptain.protocol.signing import board_keys, read_board_keys, untrusted_ids
 from loopcaptain.protocol.store import StoreError
 
@@ -25,6 +30,8 @@ log = logging.getLogger("loopcaptain.far_end")
 VERSION = 1
 #: The most lines one delivery takes: a person sends a handful between two turns.
 MAX_ENTRIES = 1000
+#: The most named files' text one reply carries; what is left over comes with the next turn.
+MAX_FILES_BYTES = 8_000_000
 
 
 def answer(request: object) -> dict[str, Any]:
@@ -45,7 +52,7 @@ def answered(request: object) -> dict[str, Any]:
         )
     asked = request.get("do")
     if asked == "pull":
-        return pull(request.get("have", {}))
+        return pull(request.get("have", {}), request.get("have_files", {}))
     if asked == "deliver":
         return deliver(request.get("key"), request.get("loop"), request.get("entries"))
     if asked == "start":
@@ -55,17 +62,22 @@ def answered(request: object) -> dict[str, Any]:
     raise StoreError(f"this machine's loopcaptain does not know the request {asked!r}")
 
 
-def pull(have: object) -> dict[str, Any]:
+def pull(have: object, have_files: object) -> dict[str, Any]:
     """Every loop of every watched repository. `have` names, by repository key and loop id, the
-    size and SHA-256 of the log the asking machine holds, so only what the log gained is sent."""
-    if not isinstance(have, Mapping):
-        raise StoreError("`have` is an object: repository key, loop id, then size and sha256")
+    size and SHA-256 of the log the asking machine holds, so only what the log gained is sent;
+    `have_files` names, by repository key and path, the SHA-256 of each named file it holds."""
+    if not isinstance(have, Mapping) or not isinstance(have_files, Mapping):
+        raise StoreError("`have` and `have_files` are objects, by repository key")
     runner = Runner()
     repos = []
     for repo in find_repos(load_config()):
         held = have.get(repo.key)
         held = held if isinstance(held, Mapping) else {}
-        loops = [loop_reply(home, loop_id, held.get(loop_id), runner) for home, loop_id in loops_of(repo)]
+        files = have_files.get(repo.key)
+        files = files if isinstance(files, Mapping) else {}
+        loops = [
+            loop_reply(home, loop_id, held.get(loop_id), files, runner) for home, loop_id in loops_of(repo)
+        ]
         repos.append({"key": repo.key, "loops": loops})
     return {"now": now().isoformat(), "repos": repos}
 
@@ -119,7 +131,9 @@ def end(key: object, loop_id: object) -> dict[str, Any]:
     return {"said": "the process was told to end" if ended else "the process had already ended"}
 
 
-def loop_reply(repo: Repo, loop_id: str, held: object, runner: Runner) -> dict[str, Any]:
+def loop_reply(
+    repo: Repo, loop_id: str, held: object, held_files: Mapping[Any, Any], runner: Runner
+) -> dict[str, Any]:
     """One loop's files and what only its machine knows; a loop that cannot be read is named with
     the reason, and the others are still sent."""
     try:
@@ -136,10 +150,48 @@ def loop_reply(repo: Repo, loop_id: str, held: object, runner: Runner) -> dict[s
                 None if read_board_keys() is None else sorted(untrusted_ids(inbox, loop_id, folder))
             ),
             "process": process_of(runner, repo, loop_id),
+            "files": named_files_of(repo, loop_id, held_files),
         }
     except (StoreError, OSError) as error:
         log.debug("cannot hand out %s in %s: %s", loop_id, repo.path, reason(error))
         return {"id": loop_id, "error": reason(error)}
+
+
+def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any]) -> dict[str, Any]:
+    """The files this loop names that this machine's board would show: text files inside the
+    repository, none with a private name, each within the size the board shows. `names` lists
+    them all; `texts` holds those the asking machine does not hold in this state, up to
+    `MAX_FILES_BYTES` a turn, the rest at the next."""
+    manifest = store.read_manifest(repo.path, loop_id)
+    events, _ = store.read_events(repo.path, loop_id)
+    records = [manifest.model_dump(mode="json"), *(event.model_dump(mode="json") for event in events)]
+    command = read_command(manifest.commands.get("start", ""))
+    root = repo.path.resolve()
+    names: list[str] = []
+    texts: dict[str, str] = {}
+    sent = 0
+    for named in sorted(named_paths(records) | frozenset(named_files(repo.path, command.argv))):
+        if PurePosixPath(named).suffix.lower() not in TEXT_SUFFIXES:
+            continue  # before the disk is asked: every text of every record is a candidate
+        try:
+            target = inside(repo.path, named)
+            relative = target.relative_to(root)
+            if relative.parts[0] == FOLDER:
+                continue  # a loop's own files travel as the loop, never as a named file
+            _, data = read_bounded(repo.path, target)
+            text = data.decode("utf-8") if data is not None else None
+        except (HTTPException, OSError, ValueError):
+            continue
+        if data is None or text is None:
+            continue
+        names.append(relative.as_posix())
+        if (
+            held.get(relative.as_posix()) != hashlib.sha256(data).hexdigest()
+            and sent + len(data) <= MAX_FILES_BYTES
+        ):
+            texts[relative.as_posix()] = text
+            sent += len(data)
+    return {"names": names, "texts": texts}
 
 
 def text_of(repo: Repo, loop_id: str, name: str) -> str:

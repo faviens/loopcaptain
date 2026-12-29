@@ -16,6 +16,7 @@ from loopcaptain.cli import main
 from loopcaptain.machines.far_end import VERSION, answer
 from loopcaptain.protocol import store
 from loopcaptain.protocol.signing import board_keys
+from tests.conftest import name_files
 
 
 @pytest.fixture
@@ -282,3 +283,48 @@ def test_nothing_is_started_for_a_loop_this_machine_does_not_watch(sleeper: Path
     reply = ask("start", SLEEP, key="another-repo")
 
     assert reply["ok"] is False and "watches no loop" in reply["error"]
+
+
+# ---- the files a loop names ----
+
+
+def test_a_text_file_a_loop_names_is_handed_out(watched: Path) -> None:
+    (watched / "notes").mkdir()
+    (watched / "notes" / "plan.md").write_text("# The plan\n", encoding="utf-8")
+    name_files(watched, "notes/plan.md")
+
+    files = only_loop(pull())["files"]
+
+    assert files == {"names": ["notes/plan.md"], "texts": {"notes/plan.md": "# The plan\n"}}
+
+
+def test_a_file_the_asking_machine_holds_is_named_and_not_sent_again(watched: Path) -> None:
+    (watched / "plan.md").write_text("# The plan\n", encoding="utf-8")
+    name_files(watched, "plan.md")
+    digest = hashlib.sha256(b"# The plan\n").hexdigest()
+    request = {"version": VERSION, "do": "pull", "have_files": {"some-repo": {"plan.md": digest}}}
+
+    files = only_loop(answer(request))["files"]
+
+    assert files == {"names": ["plan.md"], "texts": {}}
+
+
+def test_only_what_this_machines_board_would_show_is_handed_out(watched: Path, tmp_path: Path) -> None:
+    (tmp_path / "outside.md").write_text("not of the repository", encoding="utf-8")
+    for name in (".env", "id_rsa.txt", "picture.png", "big.md", "binary.md"):
+        (watched / name).write_text("x", encoding="utf-8")
+    (watched / "big.md").write_text("x" * 3_000_000, encoding="utf-8")
+    (watched / "binary.md").write_bytes(b"\xff\xfe\x00")
+    name_files(
+        watched,
+        ".env",
+        "id_rsa.txt",
+        "picture.png",
+        "big.md",
+        "binary.md",
+        "../outside.md",
+        ".loops/scan/inbox.jsonl",
+        "no-such-file.md",
+    )
+
+    assert only_loop(pull())["files"] == {"names": [], "texts": {}}
