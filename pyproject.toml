@@ -74,7 +74,7 @@ build-backend = "hatchling.build"
 path = "scripts/pypi_readme.py"
 
 # The source archive holds what builds and tests the package. The pictures of the documentation
-# (the README's own are read from the tag's address), the ledgers, the CI files and local caches
+# (the README's own are read from the tag's address), notes for agents, the CI files and local caches
 # stay in the repository.
 [tool.hatch.build.targets.sdist]
 exclude = ["/.agent", "/.github", "/.cache", "/docs/assets", "/site", "/demo"]

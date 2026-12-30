@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+# Version 2 of the SDK renamed `FastMCP` to `MCPServer`; pyproject.toml therefore asks for 2.0 or later.
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError

@@ -21,3 +21,6 @@ __pycache__/
 *.local.yaml
 /demo/
 /.state/
+
+# A look at a change: a private state and config, an example loop, screenshots
+/scratch/
