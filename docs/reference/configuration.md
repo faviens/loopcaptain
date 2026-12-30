@@ -59,6 +59,14 @@ restart. `loopcaptain notify` shows it with the address cut to its host,
 `loopcaptain notify --test` sends one test message. `watch`, `unwatch`,
 `hide` and `unhide` keep the section.
 
+## Who hears from the board on Telegram
+
+The `telegram:` section, which `loopcaptain telegram` uses, is read from
+your own config only too, and pairing writes there. A `telegram:` key in a
+`loopcaptain.local.yaml` is not read, and the command says so with the
+file's name. [Setup, section 7](../setup.md#7-messages-on-your-phone) says
+what the section holds.
+
 ## Environment
 
 | Variable | Default | What it sets |

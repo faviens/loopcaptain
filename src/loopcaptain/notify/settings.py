@@ -1,4 +1,4 @@
-"""The `telegram:` part of the board's config file, and the one edit pairing makes to it.
+"""The `telegram:` part of the person's own config file, and the one edit pairing makes to it.
 
 ```yaml
 telegram:
@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 import yaml
 
+from loopcaptain.board.discover import unparsed
 from loopcaptain.protocol.store import StoreError
 
 TextMode = Literal["minimal", "full"]
@@ -41,8 +42,9 @@ class TelegramSettings:
 def read_yaml(path: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    except (OSError, yaml.YAMLError) as error:
-        raise StoreError(f"{path.name}: {error}") from error
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as error:
+        # The parser's own words quote the line it stopped at, which may be the `notify` address.
+        raise StoreError(f"{path.name}: {unparsed(error)}") from None
     if data is None:
         return {}
     if not isinstance(data, dict):
