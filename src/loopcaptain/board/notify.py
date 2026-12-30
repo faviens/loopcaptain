@@ -145,9 +145,10 @@ def checked_address(url: object) -> str:
     return url
 
 
-def set_aside(cwd: Path | None = None) -> Path | None:
-    """The config of the working folder that holds a `notify:` key, which is not read from
-    there (`own_config` says why); None where no such file is in use or it has no such key."""
+def set_aside(cwd: Path | None = None, section: str = SECTION) -> Path | None:
+    """The config of the working folder that holds a `notify:` key, or another `section` that is
+    not read from there (`own_config` says why); None where no such file is in use or it has no
+    such key."""
     if os.environ.get(CONFIG_ENV):
         return None
     for name in CONFIG_NAMES:
@@ -156,7 +157,7 @@ def set_aside(cwd: Path | None = None) -> Path | None:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError, yaml.YAMLError):
             continue
-        if isinstance(data, dict) and SECTION in data:
+        if isinstance(data, dict) and section in data:
             return path
     return None
 

@@ -178,9 +178,9 @@ def own_config() -> Path | None:
     """The config that is the person's own and no checkout's: the file `LOOPCAPTAIN_CONFIG` names,
     else the one in their config folder; None where there is none.
 
-    What may send something off the machine is read from this file alone. A config beside the
-    working folder comes with a checkout, and one a repository ships must not be able to say
-    where the words of every watched loop go.
+    What may send something off the machine, and who may steer from a chat, is read from this
+    file alone. A config beside the working folder comes with a checkout, and one a repository
+    ships must not be able to say where the words of every watched loop go or whose chat is heard.
     """
     if os.environ.get(CONFIG_ENV):
         return config_in_use()

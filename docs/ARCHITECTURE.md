@@ -1267,7 +1267,9 @@ deleted) it is tried for a day, then given up the same way. An answer goes throu
 `board/answer.py`, the code the board's forms use, and becomes a
 signed `reply` or `stop` line, so the bridge process reads the board's
 signing secret. By default a message holds the loop's title and status
-only (`text: minimal`). A chat is paired only after the person at the
+only (`text: minimal`). The section is read from the person's own config
+only, as `notify:` is (section 46): a checkout must not be able to ship a
+chat that may steer. A chat is paired only after the person at the
 terminal has seen who sent the code and agreed.
 
 **Why.** A loop that waits for an answer while the person is away
