@@ -114,7 +114,7 @@ def test_a_release_is_built_by_one_named_version_of_the_build_backend() -> None:
 
 
 def test_the_source_archive_leaves_out_what_only_the_repository_needs() -> None:
-    """Pictures of the documentation, ledgers, CI files and a local cache made the archive four times larger."""
+    """Pictures of the documentation, agent notes, CI files and a local cache made the archive four times larger."""
     settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     left_out = settings["tool"]["hatch"]["build"]["targets"]["sdist"]["exclude"]
 

@@ -108,7 +108,7 @@ loopcaptain status [-h] [--all] [--json] [--watch [SECONDS]]
 |---|---|
 | `--all` | hidden and finished loops too |
 | `--json` | every loop as a JSON line, for a script or a status bar; hidden and finished loops are left out unless --all is given |
-| `--watch` | print again every SECONDS, 4 where none is given, until Ctrl-C |
+| `--watch` | print again every SECONDS (4 where none is given, a day at most) until Ctrl-C |
 
 ## `inbox`
 

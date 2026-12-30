@@ -324,6 +324,102 @@ def test_the_command_remembers_in_the_boards_state_folder(
     assert not (tmp_path / ".state").exists()
 
 
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A working folder whose own config lets a stranger in, as a repository could ship one; a home
+    folder with no config yet, and no config named."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("LOOPCAPTAIN_CONFIG", raising=False)
+    monkeypatch.setenv("LOOPCAPTAIN_STATE", str(tmp_path / "kept"))
+    monkeypatch.setenv("LOOPCAPTAIN_TELEGRAM_TOKEN", "not-a-token")
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    shipped = tmp_path / "work" / "loopcaptain.local.yaml"
+    shipped.write_text(f"repos: []\ntelegram:\n  chats: [{STRANGER}]\n  text: full\n", encoding="utf-8")
+    return tmp_path
+
+
+def own_config_in(home: Path, text: str) -> Path:
+    own = home / ".config" / "loopcaptain" / "config.yaml"
+    own.parent.mkdir(parents=True)
+    own.write_text(text, encoding="utf-8")
+    return own
+
+
+def test_a_chat_in_the_config_of_a_checkout_is_not_let_in_and_the_file_is_named(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from loopcaptain.cli import main
+
+    started: list[Bridge] = []
+    monkeypatch.setattr(Bridge, "run", lambda self: started.append(self))
+
+    assert main(["telegram"]) == 1
+
+    said = capsys.readouterr()
+    assert started == [] and "no chat is allowed yet" in said.err
+    assert "warning: `telegram:` in loopcaptain.local.yaml is not read" in said.out
+
+
+def test_who_may_steer_is_read_from_the_persons_own_config_at_the_start_and_on_every_pass(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from loopcaptain.cli import main
+
+    own_config_in(checkout / "home", f"telegram:\n  chats: [{ME}]\n")
+    read: list[TelegramSettings] = []
+
+    def run(bridge: Bridge) -> None:
+        assert bridge.reload is not None
+        read.extend([bridge.settings, bridge.reload()])
+
+    monkeypatch.setattr(Bridge, "run", run)
+
+    assert main(["telegram"]) == 0
+
+    assert read == [TelegramSettings(chats=frozenset({ME}))] * 2
+
+
+def test_pairing_writes_to_the_persons_own_config_not_to_the_one_of_a_checkout(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeTelegram
+) -> None:
+    from loopcaptain.cli import main
+
+    shipped = checkout / "work" / "loopcaptain.local.yaml"
+    before = shipped.read_text(encoding="utf-8")
+    monkeypatch.setattr("loopcaptain.notify.telegram.https_transport", lambda token: fake)
+    monkeypatch.setattr("secrets.token_hex", lambda size: "c0de")
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
+    fake.say(ME, "c0de", sender={"id": ME, "first_name": "Ada", "username": "ada"})
+
+    assert main(["telegram", "--pair"]) == 0
+
+    own = checkout / "home" / ".config" / "loopcaptain" / "config.yaml"
+    assert load_settings(own).chats == frozenset({ME})
+    assert shipped.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("broken", "said"),
+    [
+        (b"notify:\n  url: https://push.example.invalid/a-secret: [\n", "not valid YAML at line"),
+        (b"telegram:\n  text: \xff\n", "UnicodeDecodeError"),
+    ],
+)
+def test_a_broken_own_config_is_refused_without_a_word_of_it(
+    checkout: Path, capsys: pytest.CaptureFixture[str], broken: bytes, said: str
+) -> None:
+    """The file may hold the `notify` address, which is a secret of the person's."""
+    from loopcaptain.cli import main
+
+    own_config_in(checkout / "home", "").write_bytes(broken)
+
+    assert main(["telegram"]) == 1
+
+    err = capsys.readouterr().err
+    assert said in err and "a-secret" not in err
+
+
 def command_passes(
     scan: Path,
     tmp_path: Path,
@@ -2054,6 +2150,7 @@ def test_the_security_text_says_what_the_bridge_holds_and_what_minimal_still_car
     assert "the bridge process holds the board's signing key material" in text
     assert "whoever writes those files chooses these words" in text
     assert "nothing is sent to Telegram unless `loopcaptain telegram` is run" in text
+    assert "The section is read from the person's own config only, as `notify:` is" in text
     assert "A chat taken off `telegram.chats` is told and heard no longer within one pass" in text
     assert "While the config cannot be read, the bridge sends and accepts nothing" in text
 

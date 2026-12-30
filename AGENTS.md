@@ -21,7 +21,7 @@ never imports this repository.
 | Change an MCP tool | [src/loopcaptain/mcp_server/AGENTS.md](src/loopcaptain/mcp_server/AGENTS.md) |
 | Change how loops of other machines are copied or steered | `src/loopcaptain/machines/`, and the reading side in `src/loopcaptain/board/copies.py` |
 | Know why it is built this way | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| See what is open | the ledgers in [.agent/](.agent) |
+| See what is open | the [issues](https://github.com/faviens/loopcaptain/issues) |
 | See what a change in flight will do | its folder in [openspec/changes/](openspec/changes) |
 
 ---
@@ -164,18 +164,24 @@ each. A machine must be reachable without a typed password.
    `make check`, one commit. One task group of `tasks.md` is one commit,
    and the commit ticks its tasks.
 4. **Show it.** Run the change for real once: `make demo`, `make serve`,
-   look at the page or start the live demo loop. Until then it is listed in
-   `.agent/DEFERRED_VERIFICATION.md`.
-5. **Route what is not the task.** Anything noticed on the way goes to a
-   ledger in `.agent/`, not into this change.
+   look at the page or start the live demo loop. What could not be run is
+   said in the pull request.
+5. **Route what is not the task.** Most of what is noticed on the way is
+   fixed, said in the pull request or dropped. An issue is for what
+   somebody will do within three months, or what costs data or breaks
+   something when forgotten: search the open ones first, and keep at most
+   25 open. It carries one of the labels `finding`, `verify`, `upstream`,
+   `process` or `picked` (work a person chose), and one of `now`, `check`
+   or `later`. A security weakness never goes into an issue; it goes the
+   way [SECURITY.md](SECURITY.md) says.
 6. **Integrate.** Up to date with `main`, `make check`, one independent
    review pass, then at most one recheck. Merge by fast-forward only. Push
    only when the person says so; never force-push.
 7. **Close.** The commit that completes an OpenSpec change archives it
    (`openspec archive <name>`), which moves its requirements into
    `openspec/specs/`; a decision of its `design.md` that outlives the
-   change gets its section in `docs/ARCHITECTURE.md`. Ledgers updated,
-   worktree clean, branch merged or deleted.
+   change gets its section in `docs/ARCHITECTURE.md`. Settled issues
+   closed, worktree clean, branch merged or deleted.
 
 ### Releasing
 
@@ -215,8 +221,7 @@ each. A machine must be reachable without a typed password.
 | Why it is built the way it is | `docs/ARCHITECTURE.md` |
 | Setup, first run, everyday use | `README.md` |
 | What changed for users | the release notes on GitHub, written from the subjects of `feat`, `fix` and `perf` commits |
-| Work a person has chosen to do | `docs/BACKLOG.md`, created when the first finding is picked |
-| Open observations and proposals | the ledgers in `.agent/` |
+| Open work, chosen or proposed | GitHub issues, never a file in the repository |
 
 ### Rules
 
@@ -332,6 +337,8 @@ ones above, run from the command line.
    finds the example's `loop.py`. The board keeps its records in
    `$XDG_STATE_HOME/loopcaptain`, else `~/.local/state/loopcaptain`, unless
    `LOOPCAPTAIN_STATE` names a folder.
+   A look at a change (its own state and config, a copy of the example,
+   screenshots) goes into `scratch/`, which git and `ruff` skip.
    Never point `--target` at a real repository. The example loop is the
    only loop in this repository; no real loop's folder is ever committed.
 6. **Status is derived, never stored.** "running" means a round is open
@@ -366,8 +373,7 @@ ones above, run from the command line.
 
 1. A test that fails without the change, and `make check` is green.
 2. The change was looked at for real: `make demo`, `make serve`, the page
-   or the live demo loop. Otherwise a row in
-   `.agent/DEFERRED_VERIFICATION.md`.
+   or the live demo loop. Otherwise the pull request says what was not run.
 3. Text, models and schema of the standard agree (rule 1).
 4. The subject of a `feat` or `fix` commit says what changed for a user,
    since it becomes a line of the release notes; a decision has its section

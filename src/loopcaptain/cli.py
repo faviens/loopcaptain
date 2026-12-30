@@ -240,16 +240,18 @@ def run_telegram(args: argparse.Namespace) -> int:
     import os
     import secrets
 
-    from loopcaptain.board.discover import config_target, load_config
     from loopcaptain.board.steer import state_home
     from loopcaptain.notify.bridge import Bridge
-    from loopcaptain.notify.settings import add_chat, load_settings
+    from loopcaptain.notify.settings import SECTION, add_chat, load_settings
     from loopcaptain.notify.telegram import TOKEN_ENV, Bot, TelegramError, https_transport
 
     token = os.environ.get(TOKEN_ENV, "")
     if not token:
         raise StoreError(f"set {TOKEN_ENV} to the token BotFather gave your bot")
-    source = load_config().source or config_target()
+    # Who may read and steer is the person's to say: a config beside the working folder can come
+    # with a checkout, so its `telegram:` is named and left aside, as its `notify:` is.
+    source = own_config() or config_target()
+    say(set_aside_warnings(SECTION))
     settings = load_settings(source)
     bridge = Bridge(
         Bot(https_transport(token)), settings, load_config, state_home(), reload=lambda: load_settings(source)
@@ -300,14 +302,15 @@ def notify_lines() -> list[str]:
     ]
 
 
-def set_aside_warnings() -> list[str]:
-    """A warning where the config of this folder holds a `notify:` key: it is read only from the
-    person's own config, so a repository cannot ship an address. The file is named, never the address."""
-    ignored = notify.set_aside()
+def set_aside_warnings(section: str = notify.SECTION) -> list[str]:
+    """A warning where the config of this folder holds a section that is read only from the person's
+    own config (`notify:`, `telegram:`), so a repository cannot ship an address or a chat. The file
+    is named, never what the section says."""
+    ignored = notify.set_aside(section=section)
     if ignored is None:
         return []
     return [
-        f"warning: `notify:` in {ignored.name} is not read; "
+        f"warning: `{section}:` in {ignored.name} is not read; "
         f"set it in {as_written(config_target())}, or in the file {CONFIG_ENV} names"
     ]
 
@@ -396,7 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=4.0,
         metavar="SECONDS",
-        help="print again every SECONDS, 4 where none is given, until Ctrl-C",
+        help="print again every SECONDS (4 where none is given, a day at most) until Ctrl-C",
     )
     inbox = commands.add_parser(
         "inbox", help="what the person sent a loop since the last call, one line each, for a loop in shell"

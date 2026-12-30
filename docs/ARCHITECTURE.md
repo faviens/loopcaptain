@@ -179,7 +179,7 @@ count of material gaps per reviewer. It needs no identity of a finding
 across rounds.
 
 **Rejected for now.** Stable fingerprints that follow a finding across
-rounds and four severities: `.agent/FINDINGS.md` (F5, F7).
+rounds and four severities.
 
 ## 8. One standard folder, neutral and copyable
 
@@ -941,8 +941,7 @@ opened stays valid until the board stops: section 31 spends an address
 at first use and adds no expiry, so a copy of an unopened one in a
 scrollback or a note lets in the first device that opens it under that
 name. `serve` says so beside the address. Not seen on a real phone and
-tailnet yet
-(`.agent/DEFERRED_VERIFICATION.md`).
+tailnet yet.
 
 ## 38. The viewer opens the files a loop names, and no other
 
@@ -1267,7 +1266,9 @@ deleted) it is tried for a day, then given up the same way. An answer goes throu
 `board/answer.py`, the code the board's forms use, and becomes a
 signed `reply` or `stop` line, so the bridge process reads the board's
 signing secret. By default a message holds the loop's title and status
-only (`text: minimal`). A chat is paired only after the person at the
+only (`text: minimal`). The section is read from the person's own config
+only, as `notify:` is (section 46): a checkout must not be able to ship a
+chat that may steer. A chat is paired only after the person at the
 terminal has seen who sent the code and agreed.
 
 **Why.** A loop that waits for an answer while the person is away

@@ -167,7 +167,9 @@ reaches a loop:
    labels of the choices as buttons.
    **What comes in:** a press or a reply is taken only from a private
    chat listed in `telegram.chats`; a group's id is refused in the
-   config. It ends in the same checked, signed inbox line as the
+   config. The section is read from the person's own config only, as
+   `notify:` is (item 6), not from a `loopcaptain.local.yaml`, which a
+   repository could ship. It ends in the same checked, signed inbox line as the
    board's forms, and nothing from a chat can start a loop. Whoever
    holds that Telegram account, or the bot's token, can answer and
    stop loops; a chat is added only after the person at the terminal

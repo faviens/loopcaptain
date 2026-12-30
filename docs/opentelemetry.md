@@ -47,5 +47,5 @@ board reads it like any other. The inbox flows back the same way.
 
 Not built yet: a separate process that tails `events.jsonl` and sends OTLP
 along the mapping above, off by default, in its own dependency group. Any
-backend that takes OTLP would then work. It is finding F15 in
-`.agent/FINDINGS.md`; say so there if you need it.
+backend that takes OTLP would then work. If you need it,
+[open an issue](https://github.com/faviens/loopcaptain/issues).

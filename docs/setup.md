@@ -231,8 +231,11 @@ calls Telegram and waits for replies; nothing on this machine listens.
    ```
 
    The terminal then shows who sent the code, by name and chat id,
-   and asks; only after `yes` does the chat id go into the config under
-   `telegram.chats`. Check that it is you: anyone who learns the bot's
+   and asks; only after `yes` does the chat id go into your own config
+   (`~/.config/loopcaptain/config.yaml`, or the file `LOOPCAPTAIN_CONFIG`
+   names) under `telegram.chats`. A `telegram:` key in a
+   `loopcaptain.local.yaml` is not read, and the command says so: a
+   repository could ship that file. Check that it is you: anyone who learns the bot's
    name can write to it. Only a private chat can pair, only listed
    private chats are heard, and a group's id (below 0) in the list is
    refused.
@@ -269,7 +272,9 @@ telegram:
    what waits for you at that moment (an open question, a step that
    needs you, a round that ended waiting for you), not every loop that
    failed, went silent or ended before; the same holds for a repository
-   you start to watch later and for a loop you unhide. A loop that goes silent,
+   you start to watch later and for a loop you unhide. A repository taken
+   off the board and watched again was seen before: you are told what its
+   loops did meanwhile. A loop that goes silent,
    wakes and goes silent again in one round is told once for that
    round; what was sent is kept in
    `telegram.json` in the board's state folder

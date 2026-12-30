@@ -224,8 +224,10 @@ From a checkout, put `uv run` in front, or use the `make` targets in
 
 No agent runtime: the board runs no model and schedules nothing; it starts
 only the one command a loop declares, after you tick it once. No database:
-the files are the truth. No cloud and no login: it answers on 127.0.0.1
-only, and to a browser that opened the address `serve` prints. No transcripts: a loop reports summaries and paths. See
+the files are the truth. No cloud and no login: it listens on 127.0.0.1
+only, another device reaches it only through a proxy you set up
+(`serve --host-name`), and it answers a browser that opened the address
+`serve` prints. No transcripts: a loop reports summaries and paths. See
 [SECURITY.md](SECURITY.md) for what it trusts.
 
 ## More
