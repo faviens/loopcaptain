@@ -238,7 +238,8 @@ def tail(text: str, held: object, budget: list[int]) -> dict[str, Any]:
 
 
 def process_of(runner: Runner, repo: Repo, loop_id: str) -> dict[str, Any] | None:
-    """The process this machine's board or far end last started for the loop, and whether it runs."""
+    """The process this machine's board or far end last started for the loop, whether it runs, and
+    the last lines it printed, as this machine's own board shows them."""
     process = runner.process(repo, loop_id)
     if process is None:
         return None
@@ -248,4 +249,5 @@ def process_of(runner: Runner, repo: Repo, loop_id: str) -> dict[str, Any] | Non
         "started": process.started.isoformat(),
         "alive": process.alive,
         "confirmed": process.confirmed,
+        "printed": runner.log_tail(repo, loop_id),
     }

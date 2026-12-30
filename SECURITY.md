@@ -198,7 +198,9 @@ reaches a loop:
     The other machine answers through `loopcaptain far-end`. It hands
     out the loops of the repositories its own config watches and no
     other folder: their three files and, of the other files, those a
-    loop names that its own board would show. A request names a loop by
+    loop names that its own board would show. For a loop it started
+    it also hands out the last lines that process printed, as its own
+    board shows them. A request names a loop by
     the repository key and loop id that machine handed out, never by a
     path. Whoever may run `far-end` there may already write the inbox
     and read the keys, being that user; it grants nothing new.

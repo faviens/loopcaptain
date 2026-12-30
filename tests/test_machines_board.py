@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -379,3 +380,23 @@ def test_the_page_says_when_the_machine_could_not_read_the_loop(far: Far, tmp_pa
     page = client.get(f"/loop/{COPY}/scan").text
 
     assert "could not read this loop at the last sync" in page and "Invalid JSON" in page
+
+
+def test_the_page_shows_what_a_command_started_on_the_machine_printed(far: Far, tmp_path: Path) -> None:
+    declare_start(far, "echo the-tool-was-not-found")
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=True))
+    form = start_form(client, confirm="yes", command="echo the-tool-was-not-found")
+    client.post(f"/loop/{COPY}/scan/start", data=form)
+    turn("far", far.ask)
+
+    page = ""
+    for _ in range(50):
+        turn("far", far.ask)
+        page = client.get(f"/loop/{COPY}/scan").text
+        if "the-tool-was-not-found</pre>" in page:
+            break
+        time.sleep(0.1)
+
+    assert "the-tool-was-not-found</pre>" in page

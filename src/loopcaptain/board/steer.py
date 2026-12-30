@@ -256,6 +256,16 @@ def process_there(repo: Repo, loop_id: str) -> Process | None:
         return None
 
 
+def printed_there(repo: Repo, loop_id: str) -> str:
+    """The last lines the process of a loop on another machine printed, as that machine reported
+    them at the last turn of the sync; "" where it reported none."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("process")
+    printed = told.get("printed") if isinstance(told, dict) else None
+    if not isinstance(printed, str):
+        return ""
+    return "\n".join(printed[-LOG_TAIL_BYTES:].splitlines()[-LOG_TAIL_LINES:])
+
+
 class Runner:
     """Starts loops and remembers them: in memory while the board runs, in a small file across restarts."""
 
@@ -447,6 +457,8 @@ class Runner:
         return True
 
     def log_tail(self, repo: Repo, loop_id: str) -> str:
+        if repo.machine:
+            return printed_there(repo, loop_id)
         path = self.log_path(repo, loop_id)
         try:
             with path.open("rb") as handle:
