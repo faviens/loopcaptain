@@ -160,6 +160,83 @@ def test_a_stop_between_rounds_does_not_rewrite_the_last_verdict(
     assert validate_repo(repo) == []
 
 
+def test_a_stop_by_the_person_withdraws_the_questions_asked_before_it(
+    repo: Path, helper: types.ModuleType
+) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    line(repo, "round_finished", round=1, verdict="continue")
+    line(repo, "question", id="size", text="Which size?", blocks=True)
+    line(repo, "loop_stopped", stop_reason="person")
+
+    state = state_at(repo, T0)
+
+    assert state.status == "stopped" and state.question is None and state.questions == ()
+
+
+def test_a_round_the_person_stopped_withdraws_its_question(repo: Path, helper: types.ModuleType) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    line(repo, "question", id="size", text="Which size?", blocks=True)
+    line(repo, "round_finished", round=1, verdict="stopped", stop_reason="person")
+
+    state = state_at(repo, T0)
+
+    assert state.status == "stopped" and state.question is None
+
+
+def test_a_step_that_needed_the_person_asks_nothing_once_they_stopped_the_loop(
+    repo: Path, helper: types.ModuleType
+) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    error = {"kind": "needs_person", "text": "Log in"}
+    line(repo, "step_finished", round=1, step="work", status="failed", error=error)
+    line(repo, "round_finished", round=1, verdict="continue")
+    assert state_at(repo, T0).question is not None
+
+    line(repo, "loop_stopped", stop_reason="person")
+    assert state_at(repo, T0).question is None
+
+    line(repo, "loop_started")  # started again, its first round not begun: still withdrawn
+    assert state_at(repo, T0).question is None
+
+
+def test_a_loop_that_stopped_by_itself_still_waits_for_its_answer(
+    repo: Path, helper: types.ModuleType
+) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    line(repo, "round_finished", round=1, verdict="continue")
+    line(repo, "question", id="way", text="Which way now?")
+    line(repo, "loop_stopped", stop_reason="no_progress")
+
+    question = state_at(repo, T0).question
+
+    assert question is not None and question.id == "way"
+
+
+def test_a_question_asked_after_a_stop_waits_again(repo: Path, helper: types.ModuleType) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    line(repo, "round_finished", round=1, verdict="stopped", stop_reason="person")
+    line(repo, "loop_started")
+    line(repo, "question", id="size", text="Which size?", blocks=True)
+
+    question = state_at(repo, T0).question
+
+    assert question is not None and question.id == "size"
+
+
+def test_a_stop_written_inside_an_open_round_withdraws_nothing(repo: Path, helper: types.ModuleType) -> None:
+    fresh_loop(repo, helper)
+    line(repo, "round_started", round=1)
+    line(repo, "question", id="size", text="Which size?", blocks=True)
+    line(repo, "loop_stopped", stop_reason="person")
+
+    assert state_at(repo, T0).question is not None
+
+
 def test_a_sleeping_loop_is_not_stalled_until_it_oversleeps(repo: Path, helper: types.ModuleType) -> None:
     fresh_loop(repo, helper)
     wake = T0 + timedelta(hours=6)

@@ -280,6 +280,8 @@ keep it in a file of the loop's own.
    else `stopped` with `stop_reason` `person`. A stop read between rounds,
    or in the last read before the loop ends: send `loop_stopped` and start
    no round, with `stop_reason` `goal_met` where the last round was `done`.
+   Ending with `person` withdraws the questions the loop asked before it:
+   one that still needs its answer asks again when it is started again.
 3. `pause`: stand still. Finish the step under way, then start no step
    and no round; keep reading the inbox, every few seconds or minutes,
    and write nothing meanwhile but a `heartbeat`, at once and then at
