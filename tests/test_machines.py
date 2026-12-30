@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -645,3 +646,26 @@ def test_a_start_nothing_carried_for_two_minutes_is_no_longer_on_its_way(far: Fa
     request.write_text(json.dumps(kept), encoding="utf-8")
 
     assert waiting_there(repo, "scan") == ""
+
+
+def test_the_machines_are_asked_side_by_side(
+    near: Path, far: Far, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    near.write_text("machines:\n  - hangs\n  - far\n", encoding="utf-8")
+    answered = threading.Event()
+    waited: list[bool] = []
+
+    def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        if name == "hangs":
+            waited.append(answered.wait(10))
+            raise StoreError("no answer in time")
+        reply = far.ask(name, request)
+        answered.set()
+        return reply
+
+    monkeypatch.setattr(sync, "over_ssh", ask)
+
+    assert main(["machines", "sync", "--once"]) == 0
+
+    assert waited == [True]
+    assert "far: 1 loop" in capsys.readouterr().out

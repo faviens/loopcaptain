@@ -11,6 +11,7 @@ import socket
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -825,6 +826,16 @@ def heard_line(name: str, heard: Heard) -> str:
     return f"{name}: {count}, {last}{left}"
 
 
+def turn_of(name: str) -> tuple[Heard | None, str]:
+    """One turn of the sync with one machine: what was heard, or None and why the turn failed. The
+    boundary of one machine: whatever its reply makes a turn raise, the others are still asked,
+    and this one again at the next turn."""
+    try:
+        return sync.turn(name, lambda machine, request: sync.over_ssh(machine, request)), ""
+    except Exception as error:
+        return None, f"{type(error).__name__}: {error}"
+
+
 def run_machines(args: argparse.Namespace) -> int:
     if args.action == "add":
         say(edit_machines(add=args.name))
@@ -845,13 +856,12 @@ def run_machines(args: argparse.Namespace) -> int:
     said: dict[str, tuple[str, int, int]] = {}
     try:
         while True:
-            for name in named_machines():  # read anew: a machine added meanwhile is asked from the next turn
-                try:
-                    heard = sync.turn(name, lambda machine, request: sync.over_ssh(machine, request))
-                except Exception as error:
-                    # The boundary of one machine: whatever its reply makes a turn raise, the
-                    # others are still asked, and this one again at the next turn.
-                    why = f"{type(error).__name__}: {error}"
+            names = named_machines()  # read anew: a machine added meanwhile is asked from the next turn
+            # Side by side, a thread each: a machine that hangs holds up nobody else's turn.
+            with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
+                turns = list(pool.map(turn_of, names))
+            for name, (heard, why) in zip(names, turns, strict=True):
+                if heard is None:
                     sys.stderr.write(f"loopcaptain: {name}: this turn failed: {why}\n")
                     continue
                 stands = (heard.error, heard.loops, len(heard.left_out))
