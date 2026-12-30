@@ -393,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=4.0,
         metavar="SECONDS",
-        help="print again every SECONDS, 4 where none is given, until Ctrl-C",
+        help="print again every SECONDS (4 where none is given, a day at most) until Ctrl-C",
     )
     inbox = commands.add_parser(
         "inbox", help="what the person sent a loop since the last call, one line each, for a loop in shell"

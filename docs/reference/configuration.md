@@ -57,7 +57,9 @@ notify:
 The setting is read again every few seconds, so it takes effect without a
 restart. `loopcaptain notify` shows it with the address cut to its host,
 `loopcaptain notify --test` sends one test message. `watch`, `unwatch`,
-`hide` and `unhide` keep the section.
+`hide` and `unhide` keep the section, and the file's mode. Since the
+address is a password, let only your account read the file:
+`chmod 600 ~/.config/loopcaptain/config.yaml`.
 
 ## Who hears from the board on Telegram
 

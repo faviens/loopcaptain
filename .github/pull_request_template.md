@@ -12,7 +12,7 @@
 ## Done when
 
 - [ ] A test fails without this change, and `make check` is green.
-- [ ] Looked at for real (`make demo`, `make serve`), or listed in `.agent/DEFERRED_VERIFICATION.md`.
+- [ ] Looked at for real (`make demo`, `make serve`), or this text says what was not run.
 - [ ] Text, models and schema of the standard agree (`make schema`), if the protocol changed.
 - [ ] `feat`, `fix` and `perf` subjects read as lines of release notes; a decision has its section in `docs/ARCHITECTURE.md`.
 - [ ] Nothing names a company, a client or a real loop.

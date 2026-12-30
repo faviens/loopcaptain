@@ -272,7 +272,9 @@ telegram:
    what waits for you at that moment (an open question, a step that
    needs you, a round that ended waiting for you), not every loop that
    failed, went silent or ended before; the same holds for a repository
-   you start to watch later and for a loop you unhide. A loop that goes silent,
+   you start to watch later and for a loop you unhide. A repository taken
+   off the board and watched again was seen before: you are told what its
+   loops did meanwhile. A loop that goes silent,
    wakes and goes silent again in one round is told once for that
    round; what was sent is kept in
    `telegram.json` in the board's state folder
