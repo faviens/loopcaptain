@@ -480,9 +480,13 @@ def test_the_sync_goes_on_when_one_machines_turn_raises(
 ) -> None:
     near.write_text("machines:\n  - broken\n  - far\n", encoding="utf-8")
 
+    asked = threading.Event()
+
     def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
         if name == "broken":
+            asked.set()
             raise RuntimeError("nobody foresaw this")
+        asked.wait(10)  # the stand-in machine swaps this process's environment while it answers
         return far.ask(name, request)
 
     monkeypatch.setattr(sync, "over_ssh", ask)
@@ -560,9 +564,13 @@ def test_one_machine_that_fails_does_not_stop_the_others(
 ) -> None:
     near.write_text("machines:\n  - broken\n  - far\n", encoding="utf-8")
 
+    asked = threading.Event()
+
     def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
         if name == "broken":
+            asked.set()
             raise StoreError("Connection refused")
+        asked.wait(10)  # the stand-in machine swaps this process's environment while it answers
         return far.ask(name, request)
 
     monkeypatch.setattr(sync, "over_ssh", ask)
@@ -654,13 +662,15 @@ def test_the_machines_are_asked_side_by_side(
     near: Path, far: Far, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     near.write_text("machines:\n  - hangs\n  - far\n", encoding="utf-8")
-    answered = threading.Event()
+    asked, answered = threading.Event(), threading.Event()
     waited: list[bool] = []
 
     def ask(name: str, request: dict[str, Any]) -> dict[str, Any]:
         if name == "hangs":
+            asked.set()
             waited.append(answered.wait(10))
             raise StoreError("no answer in time")
+        asked.wait(10)  # the stand-in machine swaps this process's environment while it answers
         reply = far.ask(name, request)
         answered.set()
         return reply

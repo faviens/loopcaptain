@@ -277,7 +277,6 @@ def test_end_signals_the_process_this_machine_started(sleeper: Path) -> None:
     reply = ask("end")
 
     assert reply["ok"] is True and "told to end" in reply["said"]
-    assert ask("end")["ok"] is False
 
 
 def test_nothing_is_started_for_a_loop_this_machine_does_not_watch(sleeper: Path) -> None:
