@@ -474,6 +474,20 @@ class Runner:
         return "\n".join(text.splitlines()[-LOG_TAIL_LINES:])
 
 
+def silent_machines(config: Config, at: datetime | None = None) -> frozenset[str]:
+    """The named machines that were not heard from lately, or whose last turn failed."""
+    heard = {name: heard_of(name) for name in config.machines}
+    return frozenset(name for name, last in heard.items() if last.quiet(at) or last.error)
+
+
+def views_to_tell(config: Config, runner: Runner, at: datetime | None = None) -> list[LoopView]:
+    """The loops a notice may be about: `views_as_shown` without the loops of a machine that was
+    not heard from lately. Those are shown as they last stood, and a status derived from a copy
+    that stopped growing (stalled, a deadline run out) says nothing of the loop itself."""
+    silent = silent_machines(config, at)
+    return [view for view in views_as_shown(config, runner, at) if view.repo.machine not in silent]
+
+
 def views_as_shown(config: Config, runner: Runner, at: datetime | None = None) -> list[LoopView]:
     """Every watched loop as the board shows it at `at`: a loop whose process the board started
     and which is alive reads as running, and a loop the config hides is marked hidden. The pages

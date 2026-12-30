@@ -298,6 +298,7 @@
     {% if on_its_way %}<p class="flash" role="status">{{ 'Start' if on_its_way == 'start' else 'End' }} is on its way to {{ view.repo.machine }}: the sync carries it at its next turn.</p>
     {% elif last_there and last_there.ok %}<p class="grey">{{ view.repo.machine }}, {{ last_there.at|stamp }}: {{ last_there.text }}</p>
     {% elif last_there %}<p class="flash bad" role="alert">{{ view.repo.machine }} did not {{ 'start' if last_there.do == 'start' else 'end' }} it: {{ last_there.text }}</p>{% endif %}
+    {% if state.status == 'paused' and process and not process.alive %}<p class="flash warn" role="status">Its process has ended{% if view.repo.machine %} on {{ view.repo.machine }}{% endif %}, so a Resume reaches nothing. Start runs the loop again.</p>{% endif %}
     {% if start and alive %}<p>Running since {{ process.started|stamp }}, pid {{ process.pid }}{% if view.repo.machine %} on {{ view.repo.machine }}{% endif %}</p>
     {% elif start %}
     <form class="start" id="start-loop" method="post" action="{{ url_for('loop_start', repo_key=view.repo.key, loop_id=view.loop_id) }}">

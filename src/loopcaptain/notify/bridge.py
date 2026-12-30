@@ -23,7 +23,7 @@ from urllib.parse import quote
 from loopcaptain.board.answer import send_reply, send_stop
 from loopcaptain.board.discover import Config, LoopView, Repo, find_loop, find_repos, load_loop
 from loopcaptain.board.overview import is_old
-from loopcaptain.board.steer import Runner, views_as_shown, write_private
+from loopcaptain.board.steer import Runner, silent_machines, views_as_shown, write_private
 from loopcaptain.notify.alerts import (
     SETTLED,
     Alert,
@@ -328,7 +328,9 @@ class Bridge:
         # As the first page counts them: a loop the person hid, and one that stopped short
         # weeks ago, are no alarm.
         shown, hidden = self.shown_and_hidden()
-        views = [view for view in shown if not is_old(view)]
+        # A machine not heard from lately: its loops are listed as they last stood, and no news.
+        silent = silent_machines(self.config())
+        views = [view for view in shown if not is_old(view) and view.repo.machine not in silent]
         alerts = alerts_of(views)
         sent = frozenset(self.memory.sent)
         here = {marks_of(view.repo, view.loop_id)[0] for view in shown}

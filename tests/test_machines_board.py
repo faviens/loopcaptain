@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import types
 from datetime import timedelta
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from loopcaptain.board.access import HOST
 from loopcaptain.board.app import create_app
 from loopcaptain.board.copies import folder_of, requests_of
 from loopcaptain.board.discover import find_repos, load_config, load_loop
-from loopcaptain.board.steer import Runner
+from loopcaptain.board.steer import Runner, views_as_shown, views_to_tell
 from loopcaptain.machines.sync import turn
 from loopcaptain.protocol import store
 from loopcaptain.protocol.models import now
@@ -400,3 +401,67 @@ def test_the_page_shows_what_a_command_started_on_the_machine_printed(far: Far, 
         time.sleep(0.1)
 
     assert "the-tool-was-not-found</pre>" in page
+
+
+# ---- what a second look found ----
+
+
+def last_said(ago: timedelta, ok: bool = False) -> dict[str, object]:
+    last = {"do": "start", "ok": ok, "text": "the command changed", "at": (now() - ago).isoformat()}
+    return {"loops": {"some-repo/scan": {"path": "/srv/some-repo", "last": last}}}
+
+
+def test_what_a_machine_said_to_a_start_goes_once_the_loop_wrote_on(board: TestClient, far: Far) -> None:
+    rewrite_heard(last_said(timedelta(0)))
+    fresh = board.get(f"/loop/{COPY}/scan").text
+    rewrite_heard(last_said(timedelta(hours=1)))  # the copy's log holds later lines
+    later = board.get(f"/loop/{COPY}/scan").text
+
+    assert "far did not start it" in fresh and "far did not start it" not in later
+
+
+def test_what_a_machine_said_to_a_start_goes_after_a_day(board: TestClient) -> None:
+    rewrite_heard(last_said(timedelta(days=2), ok=True))
+
+    assert "the command changed" not in board.get(f"/loop/{COPY}/scan").text
+
+
+def test_a_loop_of_a_machine_not_heard_from_is_not_news(far: Far, tmp_path: Path) -> None:
+    turn("far", far.ask)
+    runner = Runner(tmp_path / "near-state")
+    heard = [view.repo.machine for view in views_to_tell(load_config(), runner)]
+    rewrite_heard({"heard": (now() - timedelta(minutes=10)).isoformat()})
+
+    assert heard == ["far"]
+    assert views_to_tell(load_config(), runner) == []
+    assert [view.repo.machine for view in views_as_shown(load_config(), runner)] == ["far"]
+
+
+def test_the_boards_name_says_machines_once_one_is_named(board: TestClient, near: Path) -> None:
+    with_one = board.get("/").text
+    near.write_text("machines: []\n", encoding="utf-8")
+    without = board.get("/").text
+
+    assert "the agent loops on your machines" in with_one
+    assert "the agent loops on this machine" in without and "your machines" not in without
+
+
+def test_a_paused_loop_whose_process_ended_says_so(
+    far: Far, tmp_path: Path, helper: types.ModuleType
+) -> None:
+    with far.there():
+        store.append_inbox(far_repo(far), "scan", "pause", keys=board_keys())
+        helper.inbox("scan", far_repo(far))
+    turn("far", far.ask)
+    app = create_app(runner=Runner(tmp_path / "near-state"), allowed_hosts=frozenset({HOST}))
+    client = let_in(TestClient(app, base_url=f"http://{HOST}", follow_redirects=True))
+    process = {"pid": 4242, "command": "run", "started": now().isoformat(), "alive": True, "confirmed": True}
+    known = {"path": "/srv/some-repo", "held": [], "untrusted": []}
+
+    rewrite_heard({"loops": {"some-repo/scan": {**known, "process": process}}})
+    alive = client.get(f"/loop/{COPY}/scan").text
+    rewrite_heard({"loops": {"some-repo/scan": {**known, "process": {**process, "alive": False}}}})
+    ended = client.get(f"/loop/{COPY}/scan").text
+
+    assert "took your pause" in alive and "Its process has ended" not in alive
+    assert "took your pause" in ended and "Its process has ended" in ended

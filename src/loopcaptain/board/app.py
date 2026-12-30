@@ -48,6 +48,7 @@ from loopcaptain.board.discover import (
     load_config,
     load_loop,
     loops_of,
+    named_machines,
     own_config,
     put_aside,
     reason,
@@ -68,7 +69,7 @@ from loopcaptain.board.overview import (
     repeated_on_a_machine,
     toward,
 )
-from loopcaptain.board.steer import Runner, ask_there, views_as_shown, waiting_there
+from loopcaptain.board.steer import Runner, ask_there, views_as_shown, views_to_tell, waiting_there
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
 from loopcaptain.protocol import spec_text, store
@@ -107,6 +108,8 @@ TURN_HORIZON = timedelta(days=7)
 #: idle one only while it shows life (`can_pause`).
 PAUSABLE = STOPPABLE - {"paused", "idle"}
 #: The statuses in which a loop is under way, stands still for a pause or has said when it is back.
+#: How long the Run card shows what a machine said to the last Start or End.
+LAST_SAID_KEPT = timedelta(days=1)
 STARTED_ELSEWHERE = frozenset({"running", "sleeping", "paused"})
 #: What a line of the inbox says where it carries no text, by its kind.
 SAID_WITHOUT_TEXT = {
@@ -170,6 +173,15 @@ def asset_stamp() -> str:
     return digest.hexdigest()[:10]
 
 
+def board_words() -> str:
+    """The line under the board's name: what this board shows."""
+    try:
+        named = named_machines()
+    except StoreError:  # a config that cannot be read is said on the page, not here
+        named = ()
+    return "the agent loops on your machines" if named else "the agent loops on this machine"
+
+
 def make_templates() -> Jinja2Templates:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters.update(
@@ -177,6 +189,7 @@ def make_templates() -> Jinja2Templates:
     )
     templates.env.globals["status_text"] = STATUS_TEXT
     templates.env.globals["docs_url"] = DOCS_URL
+    templates.env.globals["board_words"] = board_words
     templates.env.globals["settle_words"] = SETTLE_WORDS
     templates.env.globals["asset_stamp"] = asset_stamp
     templates.env.globals["stoppable"] = STOPPABLE
@@ -501,7 +514,7 @@ def create_app(
             "signed": inbox_marks(repo, state),
             "undelivered": undelivered(repo, state),
             "on_its_way": waiting_there(repo, loop_id),
-            "last_there": last_there(repo, loop_id),
+            "last_there": last_there(repo, loop_id, state.last_event if state else None),
             "unread_there": unread_there(repo, loop_id),
             "charts": charts_of(state),
             "stuck": no_progress_signs(state),
@@ -848,17 +861,21 @@ def files_of(repo: Repo, manifest: Manifest) -> frozenset[str]:
     return named_paths(records) | frozenset(named_files(repo.path, command.argv)) | own
 
 
-def last_there(repo: Repo, loop_id: str) -> dict[str, object] | None:
+def last_there(repo: Repo, loop_id: str, wrote_on: datetime | None = None) -> dict[str, object] | None:
     """What a loop's machine said to the last Start or End this board sent it; None where it was
-    asked nothing, or the loop is local."""
+    asked nothing, or the loop is local. It is shown for a day, and a refusal only until the loop
+    wrote a later line (`wrote_on`): it ran since, started some other way."""
     told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("last") if repo.machine else None
     if not isinstance(told, dict):
         return None
     try:
         at = datetime.fromisoformat(str(told.get("at")))
     except ValueError:
-        at = None
-    return {"do": told.get("do"), "ok": told.get("ok") is True, "text": str(told.get("text") or ""), "at": at}
+        return None
+    ok = told.get("ok") is True
+    if now() - at > LAST_SAID_KEPT or (not ok and wrote_on is not None and wrote_on > at):
+        return None
+    return {"do": told.get("do"), "ok": ok, "text": str(told.get("text") or ""), "at": at}
 
 
 def unread_there(repo: Repo, loop_id: str) -> str:
@@ -996,7 +1013,7 @@ def serve(port: int, session: Session, named_sessions: Mapping[str, Session] | N
     runner = Runner()
     # Beside the board, never in a request: it sends only where the config names an address.
     notifier = Notifier(
-        lambda at: views_as_shown(load_config(), runner, at),
+        lambda at: views_to_tell(load_config(), runner, at),
         lambda: read_settings(own_config()),
         base=f"http://{HOST}:{port}",
     )
