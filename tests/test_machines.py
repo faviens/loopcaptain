@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -503,7 +505,7 @@ def test_the_command_line_for_a_machine_holds_its_name_and_nothing_else_of_it() 
         "ConnectTimeout=10",
         "--",
         "deploy@build-box",
-        'PATH="$HOME/.local/bin:$PATH" exec loopcaptain far-end',
+        sync.FAR_COMMAND,
     ]
 
 
@@ -669,3 +671,112 @@ def test_the_machines_are_asked_side_by_side(
 
     assert waited == [True]
     assert "far: 1 loop" in capsys.readouterr().out
+
+
+# ---- what a second look found ----
+
+
+def test_the_far_command_runs_with_the_path_of_a_login_shell(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".profile").write_text('echo "a greeting"\nexport PATH="$HOME/tools:$PATH"\n', encoding="utf-8")
+    command = home / ".local" / "bin" / "loopcaptain"
+    command.write_text('#!/bin/sh\nprintf "%s|%s|" "$1" "$PATH"\ncat\n', encoding="utf-8")
+    command.chmod(0o755)
+    env = {"HOME": str(home), "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin"}
+
+    ran = subprocess.run(
+        ["/bin/sh", "-c", sync.FAR_COMMAND], input=b"the request", capture_output=True, env=env, check=True
+    )
+
+    word, path, request = ran.stdout.decode().split("|")
+    assert word == "far-end" and request == "the request"
+    assert path.split(":")[:2] == [f"{home}/.local/bin", f"{home}/tools"]
+
+
+def test_an_answer_follows_its_repository_to_a_new_key(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    sent = answered_here()
+
+    def renamed(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        """The machine after a second folder of the same name was watched: the key gained a prefix."""
+        asked = {**request, "key": "some-repo"} if request.get("key") == "x.some-repo" else request
+        reply = far.ask(name, {**asked, "have": {}, "have_files": {}} if asked["do"] == "pull" else asked)
+        for repo in reply.get("repos", []):
+            repo["key"] = "x.some-repo"
+        return reply
+
+    turn("far", renamed)
+    turn("far", renamed)
+
+    assert [line["id"] for line in inbox_there(far, scan)] == [sent]
+    assert not copy_of().exists() and copy_of(repo="x.some-repo").is_dir()
+
+
+def test_a_text_file_a_loop_names_in_its_own_folder_is_copied(scan: Path, far: Far) -> None:
+    there(scan, "plan.md").write_text("The plan.\n", encoding="utf-8")
+    name_files(scan, ".loops/scan/plan.md")
+
+    turn("far", far.ask)
+    turn("far", far.ask)
+
+    assert (copy_of() / "plan.md").read_text(encoding="utf-8") == "The plan.\n"
+
+
+def test_a_reply_cannot_name_one_of_a_loops_three_files_as_a_named_file(scan: Path, far: Far) -> None:
+    turn("far", far.ask)
+    manifest = (copy_of() / "loop.json").read_text(encoding="utf-8")
+    events = {"from": 0, "text": (copy_of() / "events.jsonl").read_text(encoding="utf-8")}
+    for name in (".loops/scan/loop.json", ".loops/scan/LOOP.JSON", ".loops/scan/inbox.jsonl", ".loops/x.md"):
+        files = {"names": [name], "texts": {name: '{"planted": true}\n'}}
+
+        turn("far", hostile(manifest=manifest, events=events, files=files))
+
+        assert (copy_of() / "loop.json").read_text(encoding="utf-8") == manifest
+        assert not (copy_of() / "inbox.jsonl").exists() and not (copy_of().parent / "x.md").exists()
+
+
+def test_a_second_repository_whose_key_differs_only_in_case_is_left_out(scan: Path, far: Far) -> None:
+    def twice(name: str, request: dict[str, Any]) -> dict[str, Any]:
+        reply = far.ask(name, request)
+        if request["do"] == "pull":
+            reply["repos"] = [*reply["repos"], {**reply["repos"][0], "key": "Some-Repo"}]
+        return reply
+
+    heard = turn("far", twice)
+
+    assert heard.loops == 1 and any("Some-Repo" in what for what in heard.left_out)
+
+
+def test_a_line_is_delivered_under_a_lock_on_the_inbox(
+    scan: Path, far: Far, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn("far", far.ask)
+    answered_here()
+    locked: list[bool] = []
+    append = store.append_line
+
+    def watching(path: Path, line: str) -> None:
+        with path.open("a", encoding="utf-8") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked.append(False)
+            except BlockingIOError:
+                locked.append(True)
+        append(path, line)
+
+    monkeypatch.setattr(store, "append_line", watching)
+
+    turn("far", far.ask)
+
+    assert locked == [True]
+
+
+def test_a_machine_that_is_no_longer_named_keeps_no_record(scan: Path, far: Far, near: Path) -> None:
+    turn("far", far.ask)
+    shutil.rmtree(folder_of("far"))
+    near.write_text("machines: []\n", encoding="utf-8")
+
+    turn("far", far.ask)
+
+    assert not folder_of("far").exists()

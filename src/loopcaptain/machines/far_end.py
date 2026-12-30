@@ -34,6 +34,8 @@ MAX_ENTRIES = 1000
 LOG_BYTES_A_TURN = 16_000_000
 #: The most named files' text one reply carries; what is left over comes with the next turn.
 MAX_FILES_BYTES = 8_000_000
+#: The three files that are a loop, in lower case.
+LOOP_FILES = frozenset({MANIFEST_FILE, EVENTS_FILE, INBOX_FILE})
 
 
 def answer(request: object) -> dict[str, Any]:
@@ -187,8 +189,11 @@ def named_files_of(repo: Repo, loop_id: str, held: Mapping[Any, Any], room: list
         try:
             target = inside(repo.path, named)
             relative = target.relative_to(root)
-            if relative.parts[0].lower() == FOLDER:
-                continue  # a loop's own files travel as the loop, never as a named file
+            parts = relative.parts
+            if parts[0].lower() == FOLDER and not (
+                len(parts) > 2 and parts[:2] == (FOLDER, loop_id) and parts[2].lower() not in LOOP_FILES
+            ):
+                continue  # the three files travel as the loop, and no other loop's folder is read
             _, data = read_bounded(repo.path, target)
             text = data.decode("utf-8") if data is not None else None
         except (HTTPException, OSError, ValueError):

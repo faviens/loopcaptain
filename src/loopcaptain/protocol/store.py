@@ -6,6 +6,7 @@ fatal: a loop that writes one bad line must not blank its own page.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import secrets
@@ -313,11 +314,15 @@ def append_entry(repo: Path, loop_id: str, given: object, keys: BoardKeys) -> bo
         raise StoreError(f"not an inbox line: {error}") from None
     if entry.loop != loop_id:
         raise StoreError("the line is for another loop")
-    if any(held.id == entry.id for held in read_inbox(repo, loop_id)[0]):
-        return False
-    hand_out(keys, folder)
-    entry = entry.model_copy(update=marks(entry.body(), keys, folder))
-    append_line(folder / INBOX_FILE, entry.model_dump_json(exclude_none=True))
+    # Held from the look to the write: two deliveries of one line at the same moment would each
+    # find it absent, and the loop would read an answer twice.
+    with (folder / INBOX_FILE).open("a", encoding="utf-8") as held_open:
+        fcntl.flock(held_open, fcntl.LOCK_EX)
+        if any(held.id == entry.id for held in read_inbox(repo, loop_id)[0]):
+            return False
+        hand_out(keys, folder)
+        entry = entry.model_copy(update=marks(entry.body(), keys, folder))
+        append_line(folder / INBOX_FILE, entry.model_dump_json(exclude_none=True))
     return True
 
 

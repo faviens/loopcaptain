@@ -31,10 +31,10 @@ from loopcaptain.board.copies import (
     repos_of,
     requests_of,
 )
-from loopcaptain.board.discover import safe_key
+from loopcaptain.board.discover import named_machines, safe_key
 from loopcaptain.board.files import TEXT_SUFFIXES, is_private
 from loopcaptain.board.steer import private_folder, write_private
-from loopcaptain.machines.far_end import VERSION
+from loopcaptain.machines.far_end import LOOP_FILES, VERSION
 from loopcaptain.protocol.models import EVENTS_FILE, FOLDER, INBOX_FILE, MANIFEST_FILE, is_slug, now
 from loopcaptain.protocol.store import StoreError
 
@@ -46,9 +46,15 @@ Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 #: `ssh` never asks for a password or a passphrase, and gives up on a host that does not answer.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
-#: What runs on the machine, the same for every machine and every request. `uv tool install`
-#: puts the command into `~/.local/bin`, which a shell that is not a login shell may not search.
-FAR_COMMAND = 'PATH="$HOME/.local/bin:$PATH" exec loopcaptain far-end'
+#: What runs on the machine, the same for every machine and every request. `ssh` gives a command
+#: a short `PATH`, without the folders a terminal there searches: the login shell is asked for
+#: its own first (the last line it prints, after whatever a profile says), so that a loop started
+#: from here finds the tools it finds when started there. `uv tool install` puts the command
+#: itself into `~/.local/bin`.
+FAR_COMMAND = (
+    """exec sh -c 'p=$("${SHELL:-sh}" -lc "echo; printenv PATH" </dev/null 2>/dev/null | tail -n 1); """
+    """PATH="$HOME/.local/bin:${p:-$PATH}" exec loopcaptain far-end'"""
+)
 TIMEOUT_S = 60.0
 MAX_REPLY_BYTES = 64_000_000
 #: `ssh` itself failed: no route, no key, a host that refused.
@@ -63,6 +69,10 @@ MAX_KEY_CHARS = 100
 
 
 def keep(name: str, heard: Heard) -> Heard:
+    """Write down what a turn heard. Nothing is written for a machine that is named no more: a
+    turn under way while it was removed would bring its folder back."""
+    if name not in named_machines():
+        return heard
     kept = {
         "heard": heard.heard.isoformat() if heard.heard else None,
         "error": heard.error,
@@ -77,6 +87,8 @@ def turn(name: str, ask: Ask) -> Heard:
     """Ask one machine once and bring its copy up to date. A machine that does not answer, or
     refuses, keeps its copy and its last answer, with the reason beside them."""
     before = heard_of(name)
+    if name not in named_machines():
+        return before  # taken off meanwhile: nothing is asked, nothing is written
     said = carry(name, ask)
     try:
         request = {"version": VERSION, "do": "pull", "have": have_of(name), "have_files": files_held(name)}
@@ -96,12 +108,22 @@ def turn(name: str, ask: Ask) -> Heard:
     left_out: list[str] = []
     rejected: set[str] = set()
     failed = ""
+    listed = {
+        repo.get("key") for repo in repos if isinstance(repo, dict) and isinstance(repo.get("key"), str)
+    }
+    seen: set[str] = set()
+    moved: set[str] = set()
     for repo in repos:
         key = repo.get("key") if isinstance(repo, dict) else None
         loops = repo.get("loops") if isinstance(repo, dict) else None
         if not isinstance(key, str) or not is_key(key) or not isinstance(loops, list):
             left_out.append(f"a repository named {str(key)[:SAID_CHARS]!r}")
             continue
+        if key.lower() in seen:
+            # One folder on a disk that ignores case: the second would overwrite the first.
+            left_out.append(f"a repository named {key!r}, as another but for upper and lower case")
+            continue
+        seen.add(key.lower())
         named: set[str] = set()
         for loop in loops:
             loop_id = loop.get("id") if isinstance(loop, dict) else None
@@ -112,7 +134,8 @@ def turn(name: str, ask: Ask) -> Heard:
             try:
                 problem = problem or copied(repos_of(name) / key / FOLDER / loop_id, loop)
                 if not problem:
-                    named |= files_copied(repos_of(name) / key, loop.get("files"))
+                    named |= files_copied(repos_of(name) / key, loop_id, loop.get("files"))
+                    moved |= moved_in(name, before, listed, key, loop_id, str(loop.get("path") or ""))
             except (OSError, ValueError) as error:
                 # A name too long, a file where a folder is: this loop is left out, the rest is kept.
                 problem = f"cannot be copied: {error.strerror if isinstance(error, OSError) else error}"
@@ -133,7 +156,7 @@ def turn(name: str, ask: Ask) -> Heard:
                 "error": problem,
             }
         files_pruned(repos_of(name) / key, named)
-    prune(repos_of(name), {*known, *rejected, *waiting_lines(name, before)})
+    prune(repos_of(name), {*known, *rejected, *(waiting_lines(name, before) - moved)})
     return keep(name, Heard(now(), failed, tuple(left_out), known))
 
 
@@ -174,6 +197,25 @@ def carry(name: str, ask: Ask) -> dict[str, dict[str, Any]]:
             ok, text = False, f"no answer from {name} ({error}); look at the loop, then press {again} again"
         results[where] = {"do": do, "ok": ok, "text": text[:SAID_CHARS], "at": at.isoformat()}
     return results
+
+
+def moved_in(name: str, before: Heard, listed: set[Any], key: str, loop_id: str, path: str) -> set[str]:
+    """Bring along what waits in an earlier copy of this loop: the same folder on the machine,
+    which it handed out under another key before (a second watched folder of the same name gives
+    both a longer key). Its inbox lines join this copy's, so an answer not delivered yet is
+    delivered under the new key. Returns the earlier copies, as `<repository key>/<loop id>`."""
+    found: set[str] = set()
+    for where, was in before.loops_known.items():
+        old_key, _, old_loop = where.rpartition("/")
+        if not path or old_loop != loop_id or old_key == key or old_key in listed or was.get("path") != path:
+            continue
+        try:
+            waiting = (repos_of(name) / old_key / FOLDER / loop_id / INBOX_FILE).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            waiting = ""
+        merge_lines(repos_of(name) / key / FOLDER / loop_id / INBOX_FILE, waiting)
+        found.add(where)
+    return found
 
 
 def lines_of(text: str) -> dict[str, dict[str, Any]]:
@@ -265,15 +307,20 @@ def have_of(name: str) -> dict[str, dict[str, dict[str, Any]]]:
     return have
 
 
-def named_file(root: Path, name: object) -> Path | None:
+def named_file(root: Path, loop_id: str, name: object) -> Path | None:
     """The place in a copied repository for a file a machine says a loop names, or None where the
     name is not one this board would show or would not stay inside the copy: an absolute path, a
-    step upwards, a loop folder, a private name, a file that is no text."""
+    step upwards, a private name, a file that is no text. Of the loops' folders only this loop's
+    own is written to, and never one of the three files that are the loop."""
     if not isinstance(name, str) or not name:
         return None
     path = PurePosixPath(name)
     parts = path.parts
-    if path.is_absolute() or ".." in parts or not parts or parts[0].lower() == FOLDER or "\0" in name:
+    if path.is_absolute() or ".." in parts or not parts or "\0" in name:
+        return None
+    if parts[0].lower() == FOLDER and not (
+        len(parts) > 2 and parts[:2] == (FOLDER, loop_id) and parts[2].lower() not in LOOP_FILES
+    ):
         return None
     if any(is_private(part) for part in parts) or path.suffix.lower() not in TEXT_SUFFIXES:
         return None
@@ -285,14 +332,14 @@ def named_file(root: Path, name: object) -> Path | None:
     return target if inside and not target.is_symlink() else None
 
 
-def files_copied(root: Path, files: object) -> set[str]:
+def files_copied(root: Path, loop_id: str, files: object) -> set[str]:
     """Write the named files a machine sent into the copied repository; returns the names of all
     the files the loop names there, sent this turn or held from an earlier one."""
     names = files.get("names") if isinstance(files, dict) else None
     texts = files.get("texts") if isinstance(files, dict) else None
-    kept = {name for name in (names if isinstance(names, list) else []) if named_file(root, name)}
+    kept = {name for name in (names if isinstance(names, list) else []) if named_file(root, loop_id, name)}
     for name, text in (texts if isinstance(texts, dict) else {}).items():
-        target = named_file(root, name)
+        target = named_file(root, loop_id, name)
         if target is None or name not in kept or not isinstance(text, str):
             continue
         if not same_text(target, text):
@@ -302,12 +349,18 @@ def files_copied(root: Path, files: object) -> set[str]:
 
 
 def copied_files(root: Path) -> list[Path]:
-    """The named files a copied repository holds: every file outside its loops' folders."""
+    """The named files a copied repository holds: every file but the three of each loop."""
     return sorted(
         path
         for path in root.rglob("*")
-        if path.is_file() and not path.is_symlink() and path.relative_to(root).parts[0].lower() != FOLDER
+        if path.is_file() and not path.is_symlink() and not is_loop_file(path.relative_to(root).parts)
     )
+
+
+def is_loop_file(parts: tuple[str, ...]) -> bool:
+    """Whether a path inside a copied repository is one of the files that are a loop, or lies in
+    the loops' folder outside any loop: what travels as the loop, never as a named file."""
+    return parts[0].lower() == FOLDER and (len(parts) < 3 or parts[2].lower() in LOOP_FILES)
 
 
 def files_held(name: str) -> dict[str, dict[str, str]]:

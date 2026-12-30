@@ -194,7 +194,10 @@ reaches a loop:
     line is the same for every machine and every request: of the machine
     it holds the name, which must be a plain host name with or without a
     user, and of a loop or an answer it holds nothing. What a loop wrote
-    and what the person sent travel as JSON on standard input.
+    and what the person sent travel as JSON on standard input. On the
+    machine the command asks your login shell there for its `PATH`, so
+    that a loop started from here finds the tools it finds in a terminal
+    there; your shell's profile runs for that, as at every login.
     The other machine answers through `loopcaptain far-end`. It hands
     out the loops of the repositories its own config watches and no
     other folder: their three files and, of the other files, those a
