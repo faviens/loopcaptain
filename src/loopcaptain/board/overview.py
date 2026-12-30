@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from loopcaptain.board.command import is_hidden
+from loopcaptain.board.copies import heard_of
 from loopcaptain.board.discover import (
     LoopView,
     Repo,
@@ -29,6 +31,8 @@ class Project:
     #: worktree of it elsewhere. `worktree` is that worktree's folder, "" for the main checkout.
     name: str = ""
     worktree: str = ""
+    #: The machine the loops run on, "" for this one; `place` and `branch` are then that machine's.
+    machine: str = ""
 
     @property
     def waiting(self) -> int:
@@ -96,12 +100,25 @@ def projects_of(views: list[LoopView]) -> list[Project]:
     projects = []
     for found in grouped.values():
         folder = found[0].repo.path
+        if found[0].repo.machine:
+            projects.append(project_there(found))
+            continue
         main = main_checkout(folder)
         worktree = folder.name if main.name != folder.name else ""
         projects.append(
             Project(found[0].repo, place(folder), git_branch(folder), tuple(found), main.name, worktree)
         )
     return projects
+
+
+def project_there(found: list[LoopView]) -> Project:
+    """A repository on another machine: where it lies there and which branch it is on, as that
+    machine said when it last answered."""
+    repo = found[0].repo
+    told = heard_of(repo.machine).loop(repo.path.name, found[0].loop_id)
+    branch = str(told.get("branch") or "")
+    shown = "" if any(is_hidden(char) for char in branch) else branch
+    return Project(repo, str(told.get("path") or ""), shown, tuple(found), repo.path.name, "", repo.machine)
 
 
 def repeated_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
@@ -113,6 +130,20 @@ def repeated_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]
     for repo_key, loop_id in pairs:
         where.setdefault(loop_id, {})[repo_key] = None
     return {loop_id: tuple(repos) for loop_id, repos in where.items() if len(repos) > 1}
+
+
+def repeated_on_a_machine(found: Iterable[tuple[str, str, str]]) -> dict[str, tuple[str, ...]]:
+    """`repeated_ids` machine by machine: `found` is (machine, repository key, loop id). The same
+    repository on two machines has the same loop ids, and its loops are told apart by the machine's
+    name on every page."""
+    by_machine: dict[str, list[tuple[str, str]]] = {}
+    for machine, repo_key, loop_id in found:
+        by_machine.setdefault(machine, []).append((repo_key, loop_id))
+    repeated: dict[str, tuple[str, ...]] = {}
+    for pairs in by_machine.values():
+        for loop_id, keys in repeated_ids(pairs).items():
+            repeated[loop_id] = (*repeated.get(loop_id, ()), *keys)
+    return repeated
 
 
 #: Statuses that are over; the overview folds them away unless asked.

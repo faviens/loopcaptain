@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 
 from loopcaptain.board.command import named_files, read_command
+from loopcaptain.board.copies import heard_of, requests_of
+from loopcaptain.board.copies import waiting_there as waiting_for
 from loopcaptain.board.discover import (
     Config,
     LoopView,
@@ -38,16 +40,13 @@ from loopcaptain.board.discover import (
     put_aside,
     safe_key,
 )
+from loopcaptain.board.places import state_home as state_home  # its earlier home: importers keep working
 from loopcaptain.protocol.models import Manifest, now
 from loopcaptain.protocol.signing import KEY_ENV, board_keys, hand_out, key_path
 from loopcaptain.protocol.store import StoreError, loop_dir
 
 log = logging.getLogger("loopcaptain.steer")
 
-STATE_ENV = "LOOPCAPTAIN_STATE"
-XDG_STATE_ENV = "XDG_STATE_HOME"
-STATE_FOLDER = "loopcaptain"
-USER_STATE = Path("~/.local/state")
 MAX_PID = 2**31
 LOG_TAIL_LINES = 30
 LOG_TAIL_BYTES = 20_000
@@ -125,18 +124,6 @@ def darwin_start_time(pid: int) -> float | None:
     seconds = ctypes.c_long.from_buffer(buffer, 0).value
     micros = ctypes.c_int32.from_buffer(buffer, ctypes.sizeof(ctypes.c_long)).value
     return seconds + micros / 1_000_000
-
-
-def state_home() -> Path:
-    """Where the board keeps its records: the folder `LOOPCAPTAIN_STATE` names, else the user's own
-    state folder (`$XDG_STATE_HOME/loopcaptain`, else `~/.local/state/loopcaptain`)."""
-    named = os.environ.get(STATE_ENV)
-    if named:
-        return Path(named).expanduser()
-    base = os.environ.get(XDG_STATE_ENV)
-    # The XDG text says a relative path there is to be ignored.
-    root = Path(base) if base and Path(base).is_absolute() else USER_STATE.expanduser()
-    return root / STATE_FOLDER
 
 
 def minimal_env() -> dict[str, str]:
@@ -221,6 +208,64 @@ class Process:
     confirmed: bool = True
 
 
+def elsewhere(repo: Repo) -> str:
+    """Why nothing is started or ended here for a copy: what `path` holds is another machine's
+    loop, and its command belongs to that machine."""
+    return f"this loop runs on {repo.machine}; nothing of it is started or ended on this machine"
+
+
+def ask_there(repo: Repo, loop_id: str, do: str, command: str = "") -> None:
+    """Ask the machine a loop runs on to start it or to end it: a small file the sync carries on
+    its next turn. Nothing runs here. The far end starts only the command its own `loop.json`
+    still declares, so `command` is the text the person read and ticked."""
+    asked = now()
+    wanted = {
+        "do": do,
+        "key": repo.path.name,
+        "loop": loop_id,
+        "command": command,
+        "asked": asked.isoformat(),
+    }
+    name = f"{asked:%Y%m%dT%H%M%S}-{secrets.token_hex(4)}.json"
+    write_private(requests_of(repo.machine) / name, json.dumps(wanted) + "\n")
+
+
+def waiting_there(repo: Repo, loop_id: str) -> str:
+    """What was asked of a loop's machine and not carried yet: "start", "end" or ""."""
+    return waiting_for(repo.machine, repo.path.name, loop_id) if repo.machine else ""
+
+
+def process_there(repo: Repo, loop_id: str) -> Process | None:
+    """The process a loop's own machine last reported for it; None where it reported none."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("process")
+    try:
+        if not isinstance(told, dict):
+            return None
+        pid = told["pid"]
+        if not isinstance(pid, int) or isinstance(pid, bool) or not 1 < pid < MAX_PID:
+            raise ValueError(f"{pid!r} is no pid")
+        return Process(
+            pid,
+            str(told["command"]),
+            datetime.fromisoformat(str(told["started"])),
+            told.get("alive") is True,
+            confirmed=told.get("confirmed") is True,
+        )
+    except (KeyError, ValueError, TypeError, OverflowError) as error:
+        log.warning("unreadable process of %s on %s: %s", loop_id, repo.machine, error)
+        return None
+
+
+def printed_there(repo: Repo, loop_id: str) -> str:
+    """The last lines the process of a loop on another machine printed, as that machine reported
+    them at the last turn of the sync; "" where it reported none."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("process")
+    printed = told.get("printed") if isinstance(told, dict) else None
+    if not isinstance(printed, str):
+        return ""
+    return "\n".join(printed[-LOG_TAIL_BYTES:].splitlines()[-LOG_TAIL_LINES:])
+
+
 class Runner:
     """Starts loops and remembers them: in memory while the board runs, in a small file across restarts."""
 
@@ -285,7 +330,10 @@ class Runner:
         return sorted(name for name in before.keys() | today.keys() if before.get(name) != today.get(name))
 
     def process(self, repo: Repo, loop_id: str) -> Process | None:
-        """The process the board last started for this loop, and whether it still runs."""
+        """The process the board last started for this loop, and whether it still runs. For a
+        loop on another machine, the one that machine last reported."""
+        if repo.machine:
+            return process_there(repo, loop_id)
         try:
             record = json.loads(self.record_path(repo, loop_id).read_text(encoding="utf-8"))
             pid, command = int(record["pid"]), str(record["command"])
@@ -324,6 +372,8 @@ class Runner:
         return True
 
     def start(self, repo: Repo, manifest: Manifest) -> Process:
+        if repo.machine:
+            raise StoreError(elsewhere(repo))
         declared = read_command(manifest.commands.get("start", ""))
         if declared.problem:
             raise StoreError(declared.problem)
@@ -386,6 +436,8 @@ class Runner:
         """End the process the board started, and its children, now. The polite way is an inbox `stop`.
 
         False when no process group of that pid was left to signal: it had ended on its own."""
+        if repo.machine:
+            raise StoreError(elsewhere(repo))
         current = self.process(repo, loop_id)
         if not current or not current.alive:
             raise StoreError("nothing the board started is running")
@@ -405,6 +457,8 @@ class Runner:
         return True
 
     def log_tail(self, repo: Repo, loop_id: str) -> str:
+        if repo.machine:
+            return printed_there(repo, loop_id)
         path = self.log_path(repo, loop_id)
         try:
             with path.open("rb") as handle:
@@ -418,6 +472,20 @@ class Runner:
             log.warning("cannot read %s: %s", path.name, error)
             return ""
         return "\n".join(text.splitlines()[-LOG_TAIL_LINES:])
+
+
+def silent_machines(config: Config, at: datetime | None = None) -> frozenset[str]:
+    """The named machines that were not heard from lately, or whose last turn failed."""
+    heard = {name: heard_of(name) for name in config.machines}
+    return frozenset(name for name, last in heard.items() if last.quiet(at) or last.error)
+
+
+def views_to_tell(config: Config, runner: Runner, at: datetime | None = None) -> list[LoopView]:
+    """The loops a notice may be about: `views_as_shown` without the loops of a machine that was
+    not heard from lately. Those are shown as they last stood, and a status derived from a copy
+    that stopped growing (stalled, a deadline run out) says nothing of the loop itself."""
+    silent = silent_machines(config, at)
+    return [view for view in views_as_shown(config, runner, at) if view.repo.machine not in silent]
 
 
 def views_as_shown(config: Config, runner: Runner, at: datetime | None = None) -> list[LoopView]:

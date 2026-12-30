@@ -50,6 +50,23 @@ jobs:
         env:
           UV_NO_SYNC: "1"
 
+  specs:
+    name: make specs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The released command line at a pinned version, straight from the registry: nothing of
+      # it is installed into the repository, and it reports nothing home.
+      - name: Check every OpenSpec change and spec
+        run: npx --yes @fission-ai/openspec@2.2.0 validate --all --strict
+        env:
+          OPENSPEC_TELEMETRY: "0"
+
   secrets:
     name: gitleaks
     runs-on: ubuntu-latest

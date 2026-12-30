@@ -1,0 +1,21 @@
+schema: spec-driven
+
+context: |
+  Loopcaptain is one board for the agent loops a person runs. AGENTS.md is
+  the source of truth for rules and for how a change moves.
+  The protocol a loop writes has one home, standard/LOOPS.md: a spec here
+  says what the board and the command line do, and never restates a field
+  or an event of the protocol.
+  A decision that outlives its change gets a section in docs/ARCHITECTURE.md
+  when the change is archived.
+  Neutral and invented: no company, client or real loop is named, and no
+  artifact holds an absolute path.
+
+rules:
+  proposal:
+    - Say what a person using the board sees or can newly do, before any file name
+    - State what is out of scope
+  specs:
+    - One behaviour per requirement, in words a user of the board would use
+  tasks:
+    - One task group is one commit; its last task is `make check` and `make specs`

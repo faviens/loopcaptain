@@ -18,10 +18,11 @@
 {% block main %}
 <p class="crumb eyebrow"><a href="{{ url_for('overview') }}">Loops</a> / {{ view.repo.key }} / {{ view.loop_id }}</p>
 <h1>{{ view.title }}</h1>
-<p class="meta"><span class="pill {{ state.status }}">{{ state.status }}</span><span>{{ 'went quiet between rounds, past the time it said it would be back' if state.status == 'stalled' and state.rounds and not state.rounds[-1].running else status_text[state.status] }}</span>{% if state.last_event %}<span>last line {{ state.last_event|ago }}</span>{% endif %}{% if branch %}<span>branch <code>{{ branch }}</code></span>{% endif %}{% if view.repo.others %}<span title="{% for other in view.repo.others %}{{ other|place }}{% if not loop.last %}, {% endif %}{% endfor %}">written from <code>{{ view.repo.path|place }}</code>, the latest of {{ view.repo.others|length + 1 }} worktrees</span>{% endif %}{% if manifest.pace %}<span>{{ manifest.pace }}</span>{% endif %}{% if state.status == 'sleeping' and state.expected %}<span>back at {{ state.expected|stamp }}</span>{% endif %}{% if state.ended %}<span>ended between rounds: {{ state.ended.stop_reason|replace('_', ' ') }}{% if state.ended.summary %}, {{ state.ended.summary }}{% endif %}</span>{% endif %}</p>
+<p class="meta"><span class="pill {{ state.status }}">{{ state.status }}</span><span>{{ 'went quiet between rounds, past the time it said it would be back' if state.status == 'stalled' and state.rounds and not state.rounds[-1].running else status_text[state.status] }}</span>{% if state.last_event %}<span>last line {{ state.last_event|ago }}</span>{% endif %}{% if view.repo.machine %}<span>on <code>{{ view.repo.machine }}</code></span>{% endif %}{% if branch %}<span>branch <code>{{ branch }}</code></span>{% endif %}{% if view.repo.others %}<span title="{% for other in view.repo.others %}{{ other|place }}{% if not loop.last %}, {% endif %}{% endfor %}">written from <code>{{ view.repo.path|place }}</code>, the latest of {{ view.repo.others|length + 1 }} worktrees</span>{% endif %}{% if manifest.pace %}<span>{{ manifest.pace }}</span>{% endif %}{% if state.status == 'sleeping' and state.expected %}<span>back at {{ state.expected|stamp }}</span>{% endif %}{% if state.ended %}<span>ended between rounds: {{ state.ended.stop_reason|replace('_', ' ') }}{% if state.ended.summary %}, {{ state.ended.summary }}{% endif %}</span>{% endif %}</p>
 {% if note %}<p class="flash" role="status">{{ note }}</p>{% endif %}
 {% if error %}<p class="flash bad" role="alert">{{ error }}</p>{% endif %}
 {% if hidden %}<p class="note">Hidden from the first page and its figures. <code>loopcaptain unhide {{ view.repo.path|place }} {{ view.loop_id }}</code> shows it again.</p>{% endif %}
+{% if unread_there %}<p class="flash warn" role="status"><code>{{ view.repo.machine }}</code> could not read this loop at the last sync: {{ unread_there }}. It is shown as it last stood.</p>{% endif %}
 {% if same_id %}<p class="flash warn" role="status">{% for key in same_id %}<a href="{{ url_for('loop_page', repo_key=key, loop_id=view.loop_id) }}">{{ key }}</a>{{ ', ' if not loop.last }}{% endfor %} also has a loop with this id. Check you are answering the right one.</p>{% endif %}
 
 {% if state.question %}
@@ -195,7 +196,7 @@
     <td class="num">{{ item.entry.ts|stamp }}<span class="grey"> · {{ item.entry.ts|ago }}</span></td>
     <td><span class="st">{{ item.entry.kind }}</span></td>
     <td class="sum">{{ item.entry.text or said_without_text[item.entry.kind] }}{% if item.entry.choice %} <span class="grey">(picked option {{ item.entry.choice }})</span>{% endif %}{% if item.entry.round %} <span class="grey">· round {{ item.entry.round }}</span>{% endif %}</td>
-    <td>{% if item.read %}<span class="st ok"><i class="mark ok"></i>taken</span>{% else %}<span class="st"><i class="mark"></i>not yet</span>{% endif %}</td>
+    <td>{% if item.read %}<span class="st ok"><i class="mark ok"></i>taken</span>{% elif item.entry.id in undelivered %}<span class="st"><i class="mark"></i>not delivered to {{ view.repo.machine }} yet</span>{% else %}<span class="st"><i class="mark"></i>not yet</span>{% endif %}</td>
     <td>{% if mark is true %}this board{% elif mark is false %}<b class="bad">not from the board</b>{% else %}<span class="grey">unknown</span>{% endif %}</td>
   </tr>
   {% endfor %}
@@ -294,7 +295,11 @@
     <p class="eyebrow">Run</p>
     {% set start = manifest.commands.get('start') %}
     {% set alive = process and process.alive %}
-    {% if start and alive %}<p>Running since {{ process.started|stamp }}, pid {{ process.pid }}</p>
+    {% if on_its_way %}<p class="flash" role="status">{{ 'Start' if on_its_way == 'start' else 'End' }} is on its way to {{ view.repo.machine }}: the sync carries it at its next turn.</p>
+    {% elif last_there and last_there.ok %}<p class="grey">{{ view.repo.machine }}, {{ last_there.at|stamp }}: {{ last_there.text }}</p>
+    {% elif last_there %}<p class="flash bad" role="alert">{{ view.repo.machine }} did not {{ 'start' if last_there.do == 'start' else 'end' }} it: {{ last_there.text }}</p>{% endif %}
+    {% if state.status == 'paused' and process and not process.alive %}<p class="flash warn" role="status">Its process has ended{% if view.repo.machine %} on {{ view.repo.machine }}{% endif %}, so a Resume reaches nothing. Start runs the loop again.</p>{% endif %}
+    {% if start and alive %}<p>Running since {{ process.started|stamp }}, pid {{ process.pid }}{% if view.repo.machine %} on {{ view.repo.machine }}{% endif %}</p>
     {% elif start %}
     <form class="start" id="start-loop" method="post" action="{{ url_for('loop_start', repo_key=view.repo.key, loop_id=view.loop_id) }}">
       <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="tab" value="{{ tab }}">
@@ -307,7 +312,7 @@
       <p class="grey">It runs as {{ command.argv|length }} argument{{ '' if command.argv|length == 1 else 's' }}, without a shell:</p>
       <ol class="args">{% for argument in command.argv %}<li><code>{{ argument }}</code></li>{% endfor %}</ol>
       {% endif %}
-      <p class="grey">This command comes from this repository's <code>loop.json</code>, not from the board. It runs here with your rights.</p>
+      <p class="grey">This command comes from this repository's <code>loop.json</code>, not from the board. {% if view.repo.machine %}It runs on {{ view.repo.machine }}, in the loop's repository there, with your rights on that machine. What the board shows of its files is the copy of the last sync.{% else %}It runs here with your rights.{% endif %}</p>
       {% if changed_files %}<p class="flash warn" role="status">Changed since the board last started this command: {% for name in changed_files %}<a href="{{ url_for('loop_file', repo_key=view.repo.key, loop_id=view.loop_id) }}?path={{ name|urlencode }}">{{ name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Read {{ 'it' if changed_files|length == 1 else 'them' }} before you press Start.</p>{% endif %}
       {% if not confirmed and not command.problem %}<label class="tick"><input type="checkbox" name="confirm" value="yes" required> I have read the command and want it run</label>{% endif %}
       {% if state.stop_requested %}<p class="flash warn" role="status">A Stop is waiting in this loop's inbox. A loop that listens reads it when it starts and ends at once, without a round.</p>{% endif %}

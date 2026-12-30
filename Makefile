@@ -50,4 +50,7 @@ check: ## Format check, lint, types, tests, the site and its links: what CI runs
 	uv run --group docs zensical build --clean
 	uv run python scripts/site_links.py site
 
-.PHONY: help setup hooks serve demo validate schema docs-pages docs links docs-serve shots readme check
+specs: ## Check every OpenSpec change and spec (needs the openspec command line)
+	OPENSPEC_TELEMETRY=0 openspec validate --all --strict
+
+.PHONY: help setup hooks serve demo validate schema docs-pages docs links docs-serve shots readme check specs

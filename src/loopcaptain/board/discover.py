@@ -10,13 +10,14 @@ import logging
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 import yaml
 
 from loopcaptain.board.command import is_hidden
+from loopcaptain.board.copies import heard_of, is_plain, repos_of
 from loopcaptain.protocol import store
 from loopcaptain.protocol.models import FOLDER, Manifest, now
 from loopcaptain.protocol.signing import hand_out, read_board_keys, untrusted_ids
@@ -36,6 +37,7 @@ GIT_FILE_BYTES = 4096
 MAX_BRANCH_CHARS = 200
 BRANCH_REF = "ref: refs/heads/"
 DEMO_FOLDER = "demo"
+MACHINES_KEY = "machines"
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,9 @@ class Config:
     repos: tuple[Path, ...] = ()
     source: Path | None = None
     hidden: tuple[Path, ...] = ()
+    #: The other machines whose loops are shown from their copies, by the names `ssh` reaches
+    #: them under. Read from the person's own config whichever file names the folders.
+    machines: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,9 @@ class Repo:
     key: str  # unique on the board: the main checkout's folder name unless two repositories share it
     path: Path  # of worktrees of one repository, the one whose `.loops` was written last
     others: tuple[Path, ...] = ()  # the other worktrees of the same repository that have `.loops`
+    #: The machine this repository's loops run on, "" for this one. `path` is then the copy the
+    #: sync keeps: read like any repository, and nothing in it is ever started here.
+    machine: str = ""
 
 
 def git_common_dir(path: Path) -> Path:
@@ -123,7 +131,7 @@ def loops_of(repo: Repo) -> list[tuple[Repo, str]]:
                 homes[loop_id] = path
     everywhere = (repo.path, *repo.others)
     return [
-        (Repo(repo.key, home, tuple(path for path in everywhere if path != home)), loop_id)
+        (replace(repo, path=home, others=tuple(path for path in everywhere if path != home)), loop_id)
         for loop_id, home in sorted(homes.items())
     ]
 
@@ -191,10 +199,35 @@ def own_config() -> Path | None:
 def load_config(cwd: Path | None = None) -> Config:
     path = config_in_use(cwd)
     if path is not None:
-        return parse_config(path)
+        return replace(parse_config(path), machines=named_machines())
     # No config yet: show the example loop if `make demo` has written it, so a fresh clone shows something.
     demo = (cwd or Path.cwd()) / DEMO_FOLDER
-    return Config(repos=(demo.resolve(),) if demo.is_dir() else ())
+    return Config(repos=(demo.resolve(),) if demo.is_dir() else (), machines=named_machines())
+
+
+def named_machines() -> tuple[str, ...]:
+    """The machines of the person's own config, each once, in the order written.
+
+    From that file alone, as the `notify` address is: a config that comes with a checkout must
+    not be able to make the sync contact a host. An entry that is no plain name is passed over:
+    one bad line must not blank the board."""
+    path = own_config()
+    if path is None:
+        return ()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as error:
+        log.debug("%s: %s", path.name, unparsed(error))
+        return ()
+    listed = data.get(MACHINES_KEY) if isinstance(data, dict) else None
+    if not isinstance(listed, list):
+        return ()
+    plain = [name for name in listed if is_plain(name)]
+    if len(plain) < len(listed):
+        log.warning(
+            "%s: %d entry(ies) under `machines` are no plain host name", path.name, len(listed) - len(plain)
+        )
+    return tuple(dict.fromkeys(plain))
 
 
 def parse_config(path: Path) -> Config:
@@ -261,7 +294,7 @@ def candidates(config: Config) -> tuple[list[Path], list[Unreadable]]:
     """The folders the config leads to, and those among them the board may not enter."""
     listed: list[Path] = []
     unreadable: list[Unreadable] = []
-    for root in config.roots:
+    for root in (*config.roots, *(repos_of(name) for name in config.machines)):
         try:
             listed.extend(sorted(root.iterdir()) if root.is_dir() else [])
         except OSError as error:
@@ -294,10 +327,17 @@ def find_repos(config: Config) -> list[Repo]:
     """Every configured repository that has a `.loops` folder, each once, in a stable order."""
     found, _ = survey(config)
     grouped = one_per_repository(found)
-    names = [named.name for _, _, named in grouped]
+    copies = {repos_of(name): name for name in config.machines}
+    machines = [copies.get(named.parent, "") for _, _, named in grouped]
+    # A copy is called after its machine, always, so a machine never renames a local repository.
+    names = [named.name for (_, _, named), machine in zip(grouped, machines, strict=True) if not machine]
     keys = [
-        safe_key(named.name if names.count(named.name) == 1 else f"{named.parent.name}.{named.name}")
-        for _, _, named in grouped
+        safe_key(
+            f"{machine}.{named.name}"
+            if machine
+            else (named.name if names.count(named.name) == 1 else f"{named.parent.name}.{named.name}")
+        )
+        for (_, _, named), machine in zip(grouped, machines, strict=True)
     ]
     # Two repositories whose folder and parent folder are called the same still get an address
     # each: the later one by path takes a number.
@@ -308,7 +348,10 @@ def find_repos(config: Config) -> list[Repo]:
     ):
         taken[key] = taken.get(key, 0) + 1
         numbered[named] = key if taken[key] == 1 else f"{key}-{taken[key]}"
-    return [Repo(key=numbered[named], path=path, others=others) for path, others, named in grouped]
+    return [
+        Repo(key=numbered[named], path=path, others=others, machine=machine)
+        for (path, others, named), machine in zip(grouped, machines, strict=True)
+    ]
 
 
 def safe_key(name: str) -> str:
@@ -325,6 +368,17 @@ def give_its_key(folder: Path) -> None:
             hand_out(keys, folder)
     except OSError as error:
         log.warning("the key of %s cannot be written: %s", folder, error)
+
+
+def untrusted_there(repo: Repo, loop_id: str) -> frozenset[str]:
+    """The inbox lines of a copy that the loop's own machine does not trust.
+
+    A line is signed with a key of the machine the loop runs on, so that machine judges it and
+    the sync brings its verdict along. A line the machine does not hold yet is one this board
+    wrote into the copy: the copy lies in the person's own state folder, where no watched agent
+    writes."""
+    listed = heard_of(repo.machine).loop(repo.path.name, loop_id).get("untrusted")
+    return frozenset(str(item) for item in listed) if isinstance(listed, list) else frozenset()
 
 
 def load_loop(
@@ -346,8 +400,11 @@ def load_loop(
             events = [event for event in events if event.ts <= at]
             inbox = [entry for entry in inbox if entry.ts <= at]
         folder = store.loop_dir(repo.path, loop_id)
-        give_its_key(folder)  # first: it lists the lines an inbox held before the loop had a key
-        untrusted = untrusted_ids(inbox, loop_id, folder)
+        if repo.machine:
+            untrusted = untrusted_there(repo, loop_id)
+        else:
+            give_its_key(folder)  # first: it lists the lines an inbox held before the loop had a key
+            untrusted = untrusted_ids(inbox, loop_id, folder)
         state = fold(manifest, events, inbox, at or now(), process_alive, untrusted)
     except StoreError as error:
         return LoopView(repo, loop_id, None, error=str(error))
@@ -553,10 +610,16 @@ def edit_config(path: Path, *, add: tuple[str, str] | None = None, remove: str |
                 text = edited if edited is not None and lists_of(edited) == data else ""
         if not changes:
             return [f"{remove} is not in {target}"]
+    # Written anew, without its comments, only where the lists were not one item per line.
+    write_config(target, text or yaml.safe_dump({**loaded, **data}, sort_keys=False))
+    return [f"{target}: {change}" for change in changes]
+
+
+def write_config(target: Path, text: str) -> None:
+    """Put a config's new text in its place: beside it first and moved in, so a write that stops
+    half-way leaves the config a person wrote whole."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Written anew, without its comments, only where the lists were not one item per line. Beside
-        # its place and moved in: a write that stops half-way leaves the config a person wrote whole.
         draft = target.with_name(f"{target.name}.tmp")
         # A config that is the user's alone stays so: it may hold the `notify` address. The draft
         # is never wider than the file it replaces; a new file gets what the user's mask gives.
@@ -566,11 +629,10 @@ def edit_config(path: Path, *, add: tuple[str, str] | None = None, remove: str |
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             if mode is not None:
                 os.fchmod(descriptor, mode)
-            handle.write(text or yaml.safe_dump({**loaded, **data}, sort_keys=False))
+            handle.write(text)
         os.replace(draft, target)
     except OSError as error:
         raise StoreError(f"{target}: cannot be written ({reason(error)})") from error
-    return [f"{target}: {change}" for change in changes]
 
 
 def lists_of(text: str) -> dict[str, list[object]] | None:

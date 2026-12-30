@@ -2,7 +2,7 @@
 {% set page = 'overview' %}
 {% block title %}{{ 'Waiting for you' if tab == 'waiting' else '' }}{% endblock %}
 {% block body_attrs %} data-pulse-url="{{ url_for('overview_pulse') }}" data-pulse="{{ pulse }}"{% if turn_at %} data-turn-at="{{ turn_at }}"{% endif %}{% endblock %}
-{% macro project_head(project) %}<span class="name"{% if not project.worktree %} title="{{ project.place }}"{% endif %}>{{ project.name or project.repo.key }}</span>{% if project.worktree and project.worktree != project.branch %}<span class="wt" title="a worktree of {{ project.name }}, at {{ project.place }}">worktree {{ project.worktree }}</span>{% endif %}{% if project.branch %}<code class="branch">{{ project.branch }}</code>{% endif %}<span class="count">{{ project.views|length }} loop{{ 's' if project.views|length != 1 }}</span>{% if project.waiting %}<a class="waits" href="{{ here }}?tab=waiting">{{ project.waiting }} wait{{ 's' if project.waiting == 1 }} for you</a>{% endif %}{% endmacro %}
+{% macro project_head(project) %}<span class="name"{% if not project.worktree %} title="{{ project.place }}"{% endif %}>{{ project.name or project.repo.key }}</span>{% if project.machine %}<span class="machine" title="runs on the machine {{ project.machine }}">{{ project.machine }}</span>{% endif %}{% if project.worktree and project.worktree != project.branch %}<span class="wt" title="a worktree of {{ project.name }}, at {{ project.place }}">worktree {{ project.worktree }}</span>{% endif %}{% if project.branch %}<code class="branch">{{ project.branch }}</code>{% endif %}<span class="count">{{ project.views|length }} loop{{ 's' if project.views|length != 1 }}</span>{% if project.waiting %}<a class="waits" href="{{ here }}?tab=waiting">{{ project.waiting }} wait{{ 's' if project.waiting == 1 }} for you</a>{% endif %}{% endmacro %}
 {% macro loop_row(view, project_branch=none) %}
   <tr class="is-{{ view.state.status if view.state else 'failed' }}">
     <td class="name"><a href="{{ url_for('loop_page', repo_key=view.repo.key, loop_id=view.loop_id) }}">{% set aim = toward(view) %}<b>{{ view.title }}</b>{% if aim.goal %}<span class="toward" title="{{ aim.goal }}">{{ aim.goal }}</span>{% endif %}{% if aim.next %}<span class="toward next" title="{{ aim.next }}">Next: {{ aim.next }}</span>{% endif %}</a>{% set ws = view.state.manifest.workspace if view.state else none %}{% set branch = (ws.branch if ws and ws.branch else none) or project_branch %}{% if branch %}<span class="id" title="loop {{ view.loop_id }}"><code>{{ branch }}</code></span>{% else %}<span class="id">{{ view.loop_id }}</span>{% endif %}</td>
@@ -38,6 +38,13 @@
 <div class="flash bad" role="alert">
   <p>Not shown, because the board could not look into {{ 'it' if unreadable|length == 1 else 'them' }}:</p>
   <ul class="plain">{% for folder in unreadable %}<li><code>{{ folder.path|place }}</code> <span class="body">{{ folder.message }}</span></li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if quiet %}
+<div class="flash warn" role="status">
+  <p>Not heard from lately. {{ 'Its' if quiet|length == 1 else 'Their' }} loops are shown as they last stood:</p>
+  <ul class="plain">{% for name, heard in quiet %}<li><code>{{ name }}</code> <span class="body">{% if heard.heard %}last answered {{ heard.heard|ago }}{% else %}never answered{% endif %}{% if heard.error %}: {{ heard.error }}{% endif %}</span></li>{% endfor %}</ul>
+  <p><code>loopcaptain machines sync</code> asks the machines, in a terminal of its own beside the board.</p>
 </div>
 {% endif %}
 
@@ -96,7 +103,12 @@
     {% for key, label in groups.items() %}{% if group_counts[key] or f.group == key %}<a href="{{ here }}?show={{ key }}{% if f.q %}&amp;q={{ f.q|urlencode }}{% endif %}"{% if f.group == key %} aria-current="true"{% endif %} class="g-{{ key }}">{{ label }}<span class="n">{{ group_counts[key] }}</span></a>{% endif %}{% endfor %}
     {% if f.statuses and not f.group %}<a href="{{ chip_href(active) }}" aria-current="true">{{ (f.together or f.statuses|list)|join(' or ') }}</a>{% endif %}
   </nav>
-  {% if f.q or f.statuses or f.finished or f.group %}<a class="clear" href="{{ here }}">clear</a>{% endif %}
+  {% if config.machines %}<nav class="chips" aria-label="Show machines">
+    <a href="{{ here }}"{% if not f.machine %} aria-current="true"{% endif %}>every machine</a>
+    <a href="{{ here }}?machine={{ this_machine }}"{% if f.machine == this_machine %} aria-current="true"{% endif %}>this machine</a>
+    {% for name in config.machines %}<a href="{{ here }}?machine={{ name|urlencode }}"{% if f.machine == name %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  </nav>{% endif %}
+  {% if f.q or f.statuses or f.finished or f.group or f.machine %}<a class="clear" href="{{ here }}">clear</a>{% endif %}
 </div>
 {% if not projects %}<p class="empty tabbed">No loop matches{% if hidden %}; {{ hidden }} finished loop{{ 's' if hidden != 1 }} folded away{% endif %}.</p>{% else %}
 

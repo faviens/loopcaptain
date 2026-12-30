@@ -6,6 +6,7 @@ fatal: a loop that writes one bad line must not blank its own page.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import secrets
@@ -33,7 +34,7 @@ from loopcaptain.protocol.models import (
     is_slug,
     now,
 )
-from loopcaptain.protocol.signing import BoardKeys, hand_out, is_signed, marks, read_loop_key
+from loopcaptain.protocol.signing import MARKS, BoardKeys, hand_out, is_signed, marks, read_loop_key
 from loopcaptain.protocol.state import STALE_AFTER
 
 #: The most the board reads of one file. A summary log of a long loop is a few hundred kilobytes.
@@ -291,6 +292,38 @@ def append_inbox(
         entry = entry.model_copy(update=marks(entry.body(), keys, folder))
     append_line(folder / INBOX_FILE, entry.model_dump_json(exclude_none=True))
     return entry
+
+
+def append_entry(repo: Path, loop_id: str, given: object, keys: BoardKeys) -> bool:
+    """A line the person sent from the board of another machine, put into this loop's inbox once
+    and signed here: the loop checks it with this machine's key, as it checks any line.
+
+    False where the inbox already holds a line of that id, so a delivery may be repeated. The
+    marks the line came with are dropped: they were made with another machine's key."""
+    folder = loop_dir(repo, loop_id)
+    if not (folder / MANIFEST_FILE).is_file():
+        raise StoreError(f"no loop {loop_id!r} in {repo.name}")
+    contained(repo, folder, loop_id)
+    try:
+        if not isinstance(given, dict):
+            raise ValueError("not an object")
+        entry = InboxEntry.model_validate({key: value for key, value in given.items() if key not in MARKS})
+    except ValidationError as error:
+        raise StoreError(f"not an inbox line: {short_error(error)}") from None
+    except ValueError as error:
+        raise StoreError(f"not an inbox line: {error}") from None
+    if entry.loop != loop_id:
+        raise StoreError("the line is for another loop")
+    # Held from the look to the write: two deliveries of one line at the same moment would each
+    # find it absent, and the loop would read an answer twice.
+    with (folder / INBOX_FILE).open("a", encoding="utf-8") as held_open:
+        fcntl.flock(held_open, fcntl.LOCK_EX)
+        if any(held.id == entry.id for held in read_inbox(repo, loop_id)[0]):
+            return False
+        hand_out(keys, folder)
+        entry = entry.model_copy(update=marks(entry.body(), keys, folder))
+        append_line(folder / INBOX_FILE, entry.model_dump_json(exclude_none=True))
+    return True
 
 
 def read_inbox(repo: Path, loop_id: str) -> tuple[list[InboxEntry], list[Problem]]:

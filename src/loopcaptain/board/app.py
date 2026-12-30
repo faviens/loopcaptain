@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, cast
 from urllib.parse import quote
@@ -36,6 +36,7 @@ from loopcaptain.agents import agents, checkout_of
 from loopcaptain.board.access import COOKIE_NAME, ENTER_PATH, HOST, Session, is_open, local_path
 from loopcaptain.board.answer import IDLE_SESSION, MAX_REPLY_CHARS, STOPPABLE, send_reply, send_stop
 from loopcaptain.board.command import files_mark, named_files, read_command
+from loopcaptain.board.copies import Heard, heard_of
 from loopcaptain.board.discover import (
     Config,
     LoopView,
@@ -47,10 +48,12 @@ from loopcaptain.board.discover import (
     load_config,
     load_loop,
     loops_of,
+    named_machines,
     own_config,
     put_aside,
     reason,
     unreadable_folders,
+    untrusted_there,
 )
 from loopcaptain.board.errors import add_error_pages, secured
 from loopcaptain.board.files import TEXT_SUFFIXES, inside, is_named, named_paths, read_bounded
@@ -63,10 +66,10 @@ from loopcaptain.board.overview import (
     filter_views,
     group_of,
     projects_of,
-    repeated_ids,
+    repeated_on_a_machine,
     toward,
 )
-from loopcaptain.board.steer import Runner, views_as_shown
+from loopcaptain.board.steer import Runner, ask_there, views_as_shown, views_to_tell, waiting_there
 from loopcaptain.board.trend import CHART_ROUNDS, caps_of, charts_of, figure, trail_of
 from loopcaptain.prompts import prompts
 from loopcaptain.protocol import spec_text, store
@@ -105,6 +108,8 @@ TURN_HORIZON = timedelta(days=7)
 #: idle one only while it shows life (`can_pause`).
 PAUSABLE = STOPPABLE - {"paused", "idle"}
 #: The statuses in which a loop is under way, stands still for a pause or has said when it is back.
+#: How long the Run card shows what a machine said to the last Start or End.
+LAST_SAID_KEPT = timedelta(days=1)
 STARTED_ELSEWHERE = frozenset({"running", "sleeping", "paused"})
 #: What a line of the inbox says where it carries no text, by its kind.
 SAID_WITHOUT_TEXT = {
@@ -132,6 +137,10 @@ NextHandler = Callable[[Request], Awaitable[Response]]
 STALE_FORM_TEXT = (
     "Nothing was sent: that page was drawn before the board last started. This one is fresh; send again."
 )
+
+
+#: What the first page's address says for "the loops of this machine": no machine has this name.
+THIS_MACHINE = "."
 
 
 class StaleForm(Exception):
@@ -164,6 +173,15 @@ def asset_stamp() -> str:
     return digest.hexdigest()[:10]
 
 
+def board_words() -> str:
+    """The line under the board's name: what this board shows."""
+    try:
+        named = named_machines()
+    except StoreError:  # a config that cannot be read is said on the page, not here
+        named = ()
+    return "the agent loops on your machines" if named else "the agent loops on this machine"
+
+
 def make_templates() -> Jinja2Templates:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters.update(
@@ -171,6 +189,7 @@ def make_templates() -> Jinja2Templates:
     )
     templates.env.globals["status_text"] = STATUS_TEXT
     templates.env.globals["docs_url"] = DOCS_URL
+    templates.env.globals["board_words"] = board_words
     templates.env.globals["settle_words"] = SETTLE_WORDS
     templates.env.globals["asset_stamp"] = asset_stamp
     templates.env.globals["stoppable"] = STOPPABLE
@@ -286,8 +305,12 @@ def create_app(
 
     def same_id_elsewhere(repo_key: str, loop_id: str) -> tuple[str, ...]:
         """The other watched repositories that have a loop with this id, by their keys."""
-        pairs = ((repo.key, name) for repo in find_repos(config()) for name in store.loop_ids(repo.path))
-        return tuple(key for key in repeated_ids(pairs).get(loop_id, ()) if key != repo_key)
+        found = (
+            (repo.machine, repo.key, name)
+            for repo in find_repos(config())
+            for name in store.loop_ids(repo.path)
+        )
+        return tuple(key for key in repeated_on_a_machine(found).get(loop_id, ()) if key != repo_key)
 
     #: The views the header last counted, and the file stats and second they were read at: every
     #: page shows the board's figures, and a page that reloads itself must not re-read every loop.
@@ -333,7 +356,9 @@ def create_app(
         hidden = hashlib.sha256("\0".join(sorted(str(entry) for entry in cfg.hidden)).encode()).hexdigest()[
             :8
         ]
-        return "|".join([*states, hidden])
+        # A machine that goes quiet changes no file: its turn from heard to quiet is part of it.
+        quiet = ",".join(f"{name}:{heard.error}" for name, heard in quiet_machines(cfg))
+        return "|".join([*states, hidden, *([quiet] if cfg.machines else [])])
 
     def seal(note: str, error: str) -> str:
         """A mark only this server process can make, so a crafted link cannot put words on a page."""
@@ -369,6 +394,7 @@ def create_app(
         status: Annotated[list[str] | None, Query()] = None,
         finished: str = "",
         show: str = "",
+        machine: str = "",
     ) -> Response:
         try:
             cfg = config()
@@ -389,8 +415,11 @@ def create_app(
         # joined by commas, so Filter keeps them; an unknown one is dropped.
         asked = {part for value in status or () for part in value.split(",")}
         statuses = frozenset(asked) & frozenset(STATUS_ORDER)
-        shown, hidden = filter_views(views, q, statuses, show_finished=finished == "1")
-        found, _ = filter_views(views, q, frozenset(), show_finished=True)
+        # One machine's loops, or this machine's: the table is narrowed, the figures count them all.
+        picked = machine if machine in (THIS_MACHINE, *cfg.machines) else ""
+        listed = [view for view in views if not picked or (view.repo.machine or THIS_MACHINE) == picked]
+        shown, hidden = filter_views(listed, q, statuses, show_finished=finished == "1")
+        found, _ = filter_views(listed, q, frozenset(), show_finished=True)
         groups: Counter[str] = Counter(group_of(view) for view in found)
         group = show if show in GROUPS else ""
         if group:  # one group, finished or not, whatever else the address says
@@ -411,7 +440,10 @@ def create_app(
                 "together": [name for name in STATUS_ORDER if name in statuses] if len(statuses) > 1 else [],
                 "finished": finished == "1",
                 "group": group,
+                "machine": picked,
             },
+            "this_machine": THIS_MACHINE,
+            "quiet": quiet_machines(cfg),
             "statuses": STATUS_ORDER,
             "prompts": prompts(),
             "tab": tab if tab in OVERVIEW_TABS else "loops",
@@ -421,7 +453,9 @@ def create_app(
             "error": error or told,
             "note": note,
             "unreadable": unreadable,
-            "repeated": repeated_ids((view.repo.key, view.loop_id) for view in views),
+            "repeated": repeated_on_a_machine(
+                (view.repo.machine, view.repo.key, view.loop_id) for view in views
+            ),
             "token": token,
             "pulse": overview_fingerprint() if not error else "error",
             "turn_at": turn_at(views),
@@ -478,6 +512,10 @@ def create_app(
             "runs_elsewhere": runs_elsewhere(view, steer),
             "same_id": same_id_elsewhere(repo.key, loop_id),
             "signed": inbox_marks(repo, state),
+            "undelivered": undelivered(repo, state),
+            "on_its_way": waiting_there(repo, loop_id),
+            "last_there": last_there(repo, loop_id, state.last_event if state else None),
+            "unread_there": unread_there(repo, loop_id),
             "charts": charts_of(state),
             "stuck": no_progress_signs(state),
             "report": validate_loop(repo.path, loop_id),
@@ -726,6 +764,22 @@ def create_app(
                 error="Not started: a file the command names changed after this page was drawn. "
                 "Look at it and press again.",
             )
+        if repo.machine:
+            if waiting_there(repo, loop_id):
+                return back(
+                    repo_key,
+                    loop_id,
+                    tab=tab,
+                    error=f"Not sent: a request is already on its way to {repo.machine}.",
+                )
+            ask_there(repo, loop_id, "start", command)
+            steer.confirm(repo, loop_id, command, named)
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                note=f"Start sent to {repo.machine}: the command runs there at the next turn of the sync.",
+            )
         try:
             process = steer.start(repo, manifest)
         except StoreError as problem:
@@ -739,6 +793,18 @@ def create_app(
     ) -> Response:
         check_token(token, repo_key, loop_id)
         repo, _, _ = view_of(repo_key, loop_id)
+        if repo.machine:
+            process = steer.process(repo, loop_id)
+            if not (process and process.alive):
+                return back(repo_key, loop_id, tab=tab, error=f"Nothing {repo.machine} started is running.")
+            if not waiting_there(repo, loop_id):
+                ask_there(repo, loop_id, "end")
+            return back(
+                repo_key,
+                loop_id,
+                tab=tab,
+                note=f"End sent to {repo.machine}: the process is told to end at the next turn of the sync.",
+            )
         try:
             ended = steer.kill(repo, loop_id)
         except StoreError as problem:
@@ -768,6 +834,13 @@ def create_app(
     return app
 
 
+def quiet_machines(config: Config) -> list[tuple[str, Heard]]:
+    """The named machines that were not heard from lately, or whose last turn failed, each with
+    what is known of it: their loops are shown as they last stood, and the page says so."""
+    known = ((name, heard_of(name)) for name in config.machines)
+    return [(name, heard) for name, heard in known if heard.quiet() or heard.error]
+
+
 def runs_elsewhere(view: LoopView, steer: Runner) -> bool:
     """Whether a loop reads as under way although no process the board started is alive: someone
     started it from a terminal or a schedule, and a Start here would run a second copy beside it."""
@@ -788,8 +861,47 @@ def files_of(repo: Repo, manifest: Manifest) -> frozenset[str]:
     return named_paths(records) | frozenset(named_files(repo.path, command.argv)) | own
 
 
+def last_there(repo: Repo, loop_id: str, wrote_on: datetime | None = None) -> dict[str, object] | None:
+    """What a loop's machine said to the last Start or End this board sent it; None where it was
+    asked nothing, or the loop is local. It is shown for a day, and a refusal only until the loop
+    wrote a later line (`wrote_on`): it ran since, started some other way."""
+    told = heard_of(repo.machine).loop(repo.path.name, loop_id).get("last") if repo.machine else None
+    if not isinstance(told, dict):
+        return None
+    try:
+        at = datetime.fromisoformat(str(told.get("at")))
+    except ValueError:
+        return None
+    ok = told.get("ok") is True
+    if now() - at > LAST_SAID_KEPT or (not ok and wrote_on is not None and wrote_on > at):
+        return None
+    return {"do": told.get("do"), "ok": ok, "text": str(told.get("text") or ""), "at": at}
+
+
+def unread_there(repo: Repo, loop_id: str) -> str:
+    """Why a loop's machine could not read the loop at the last turn of the sync, "" where it could:
+    the page then shows the loop as it last stood."""
+    return (
+        str(heard_of(repo.machine).loop(repo.path.name, loop_id).get("error") or "") if repo.machine else ""
+    )
+
+
+def undelivered(repo: Repo, state: LoopState) -> frozenset[str]:
+    """The inbox entries of a loop on another machine that have not reached that machine yet: the
+    sync carries them on its next turn."""
+    if not repo.machine:
+        return frozenset()
+    held = heard_of(repo.machine).loop(repo.path.name, state.manifest.id).get("held")
+    there = frozenset(held) if isinstance(held, list) else frozenset()
+    return frozenset(item.entry.id for item in state.inbox) - there
+
+
 def inbox_marks(repo: Repo, state: LoopState) -> dict[str, bool | None]:
-    """For each inbox entry, whether this board signed it; None where the board has no key yet."""
+    """For each inbox entry, whether this board signed it; None where the board has no key yet.
+    For a loop on another machine, whether that machine trusts the line."""
+    if repo.machine:
+        doubted = untrusted_there(repo, state.manifest.id)
+        return {item.entry.id: item.entry.id not in doubted for item in state.inbox}
     keys, loop_id = read_board_keys(), state.manifest.id
     folder = store.loop_dir(repo.path, loop_id)
     earlier = earlier_marks(folder)
@@ -901,7 +1013,7 @@ def serve(port: int, session: Session, named_sessions: Mapping[str, Session] | N
     runner = Runner()
     # Beside the board, never in a request: it sends only where the config names an address.
     notifier = Notifier(
-        lambda at: views_as_shown(load_config(), runner, at),
+        lambda at: views_to_tell(load_config(), runner, at),
         lambda: read_settings(own_config()),
         base=f"http://{HOST}:{port}",
     )

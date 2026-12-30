@@ -1290,3 +1290,51 @@ machine only when the person says so. A general notifier with Telegram
 as one channel among several: this bridge also takes answers back,
 which the send-only `notify` address of section 46 does not, and
 neither depends on the other.
+
+## 48. Loops on other machines are copied over ssh by a process of its own
+
+**Decision.** `loopcaptain machines sync` (`src/loopcaptain/machines/sync.py`)
+asks each machine named in the person's own config, over the system's
+`ssh`, where its loops stand, and keeps a copy of their files in the
+state folder, laid out like a watched repository
+(`<state>/machines/<name>/repos/<key>/.loops/`), with `machine.json`
+beside it for what a folder cannot say: when the machine last answered,
+which lines it does not trust, which process it started. The board lists
+those folders as repositories of that machine (`Repo.machine` in
+`board/discover.py`, the reading side in `board/copies.py`), so every
+page, `status`, the notifier and the chat bridge read them as they read
+a local loop. The other machine answers through one command,
+`loopcaptain far-end` (`machines/far_end.py`): one JSON request on
+standard input, one JSON reply. It hands out the repositories its own
+config watches. What the person sends is appended to the copy's inbox
+and delivered by the sync, signed anew on the machine the loop runs on;
+a copy's inbox is merged line by line and never replaced. Start and End
+for a copy are small request files the sync carries; `Runner.start` and
+`Runner.kill` refuse a copy. This extends section 10: there is still no
+cloud and no login, and a loop on another machine of the same person
+now appears through that person's own `ssh`.
+
+**Why.** A person with loops on a laptop, some virtual machines and a
+server ran one board per machine and looked at as many first pages,
+which defeats a page whose purpose is to show the one loop that needs
+them. The files are the protocol, so a copy of the files is a loop the
+board already knows how to read; no reader learned a second source. `ssh`
+is the access such a person already has to those machines: nothing
+listens there, no credential is kept, and no account of any service is
+needed. A line is signed with a key made from a machine's secret and the
+loop folder's place (section 26), so only the machine the loop runs on
+can sign a line the loop will accept, and only that machine can say
+which lines it trusts.
+
+**Rejected.** Mounting the machines' folders: Start would run another
+machine's command here, liveness would be read from this machine's
+process table, and the loop could not check a line signed with this
+machine's key. Asking the other boards over HTTP: a board, a port and a
+second kind of access on every machine, and a board that calls other
+hosts on every page. Machines pushing to the first board: the server of
+section 2. `rsync` or `tar` over `ssh`: they copy files and cannot sign,
+start, or tell which files a loop names. A thread inside `serve`: the
+board process would run `ssh`, against rule 5 of `AGENTS.md`; whether
+`serve` should start the sync is left open. Replacing a copy's inbox
+with the machine's: the board may append to that file at any moment, and
+an answer written between two turns would be lost.
