@@ -11,7 +11,7 @@ from loopcaptain.board.app import create_app
 from loopcaptain.board.discover import Config
 from loopcaptain.board.errors import CONTENT_POLICY
 from loopcaptain.board.steer import Runner
-from loopcaptain.protocol import store
+from loopcaptain.protocol import signing, store
 
 HOST = "board.test"
 PAGE = {"accept": "text/html,application/xhtml+xml"}
@@ -95,15 +95,15 @@ def test_an_address_with_a_value_that_cannot_be_read_is_not_called_a_form(client
 
 
 def test_a_fault_is_a_page_too_and_the_next_request_works(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, inbox_key: Path
 ) -> None:
     def broken(repo: Path, loop_id: str) -> str:
         raise RuntimeError("the disk said no")
 
-    monkeypatch.setattr(store, "fingerprint", broken)
-    page = client.get("/loop/some-repo/scan", headers=PAGE)
-    fetched = client.get("/loop/some-repo/scan/pulse")
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:  # `undo` would take back the key of `inbox_key` too
+        patched.setattr(store, "fingerprint", broken)
+        page = client.get("/loop/some-repo/scan", headers=PAGE)
+        fetched = client.get("/loop/some-repo/scan/pulse")
 
     assert page.status_code == 500 and "<h1>The board ran into a fault</h1>" in page.text
     for answer in (page, fetched):
@@ -116,6 +116,7 @@ def test_a_fault_is_a_page_too_and_the_next_request_works(
     assert "the disk said no" in page.text and "Traceback" not in page.text
     assert fetched.status_code == 500 and "the disk said no" in fetched.json()["detail"]
     assert client.get("/loop/some-repo/scan", headers=PAGE).status_code == 200
+    assert signing.key_path() == inbox_key  # the page above wrote no key into the user's config folder
 
 
 def test_an_error_page_carries_no_inline_script_or_style(client: TestClient) -> None:
