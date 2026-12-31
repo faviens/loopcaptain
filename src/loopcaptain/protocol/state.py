@@ -433,6 +433,9 @@ def fold(
     asked: list[Question] = []
     closed: list[ClosedQuestion] = []
     ended: LoopStopped | None = None
+    #: Whether the person ended the loop: what it asked before that, it no longer waits for. A loop
+    #: that ended for another reason may have ended because it needs the answer.
+    stopped = False
     expected: datetime | None = None
     start: StartState | None = None
 
@@ -449,7 +452,7 @@ def fold(
         elif not held and held_since is not None:
             pauses, held_since = [*pauses, (held_since, event.ts)], None
         if isinstance(event, RoundStarted):
-            ended = None
+            ended, stopped = None, False
             expected = None  # a new round is its own sign of life; an older promise is spent
             # The loop stood still for a blocking question and has now started a round: it went
             # on, with an answer or without one.
@@ -470,6 +473,8 @@ def fold(
             rounds[event.round] = apply_to_round(current, event)
             if isinstance(event, RoundFinished):
                 expected = promise(event.next_at, event.ts, at)
+                stopped = event.verdict == "stopped" and event.stop_reason == "person"
+                asked = [] if stopped else asked  # nobody waits for the answer any more
         elif isinstance(event, Question):
             # A question asked again under its id takes the place of the earlier asking, and one
             # without an id the place of the last one without: only named questions stand side by side.
@@ -492,6 +497,9 @@ def fold(
             read_ids.update(event.ids)
         elif isinstance(event, LoopStopped):
             ended = event
+            # Inside an open round it ends nothing, so the questions stay too.
+            if event.stop_reason == "person" and not (rounds and rounds[max(rounds)].running):
+                asked, stopped = [], True
         elif isinstance(event, LoopStarted):
             ended = None  # started again: an earlier end is history
         elif isinstance(event, Heartbeat):
@@ -506,7 +514,7 @@ def fold(
     promised = expected is not None and at <= later(expected, STALE_AFTER)
     shows_life = process_alive or promised or (last_event is not None and at - last_event <= STALE_AFTER)
     questions = open_questions(asked, trusted, at, pauses, held and shows_life)
-    question = shown_first(questions) or needs_person(ordered, trusted)
+    question = shown_first(questions) or (None if stopped else needs_person(ordered, trusted))
     declared = {step.id for step in manifest.steps}
     undeclared: list[str] = []
     for round_ in ordered:
